@@ -628,6 +628,9 @@
     return true;
   }
 
+  let sjaAnnotationsVisible = true;
+  let sjaPanelCollapsed = false;
+
   function ensureBadgeOverlayContainer() {
     let host = document.getElementById("sja-badge-overlay-host");
     if (!host) {
@@ -665,9 +668,56 @@
           .sja-badge.st-pending, .sja-badge.st-needs_review { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
           .sja-badge.st-failed { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
           .sja-badge.st-detected { background: #f1f5f9; color: #334155; border-color: #cbd5e1; }
+          #sja-panel {
+            position: fixed;
+            bottom: 14px;
+            right: 14px;
+            pointer-events: auto;
+            font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+            font-size: 11px;
+            background: rgba(15, 23, 42, 0.92);
+            color: #f8fafc;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 6px 10px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+            z-index: 2147483645;
+          }
+          #sja-panel-hdr { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+          #sja-panel-body { margin-top: 4px; display: flex; gap: 8px; font-size: 10px; color: #cbd5e1; }
+          .sja-btn {
+            background: #1e293b; color: #e2e8f0; border: 1px solid #475569;
+            border-radius: 4px; padding: 2px 6px; font-size: 10px; cursor: pointer;
+          }
         </style>
         <div id="sja-badges"></div>
+        <div id="sja-panel">
+          <div id="sja-panel-hdr">
+            <span>SA Diagnostics</span>
+            <button id="sja-toggle-badges" class="sja-btn" type="button">Hide Labels</button>
+            <button id="sja-toggle-panel" class="sja-btn" type="button">–</button>
+          </div>
+          <div id="sja-panel-body">
+            <span id="sja-cnt-det">Det: 0</span>
+            <span id="sja-cnt-ver" style="color:#86efac;">Ver: 0</span>
+            <span id="sja-cnt-rev" style="color:#fcd34d;">Rev: 0</span>
+            <span id="sja-cnt-err" style="color:#fca5a5;">Err: 0</span>
+          </div>
+        </div>
       `;
+      shadow.getElementById("sja-toggle-badges")?.addEventListener("click", () => {
+        sjaAnnotationsVisible = !sjaAnnotationsVisible;
+        const btn = shadow.getElementById("sja-toggle-badges");
+        if (btn) btn.textContent = sjaAnnotationsVisible ? "Hide Labels" : "Show Labels";
+        renderFieldBadges();
+      });
+      shadow.getElementById("sja-toggle-panel")?.addEventListener("click", () => {
+        sjaPanelCollapsed = !sjaPanelCollapsed;
+        const body = shadow.getElementById("sja-panel-body");
+        const btn = shadow.getElementById("sja-toggle-panel");
+        if (body) body.style.display = sjaPanelCollapsed ? "none" : "flex";
+        if (btn) btn.textContent = sjaPanelCollapsed ? "+" : "–";
+      });
     }
     return shadow.getElementById("sja-badges");
   }
@@ -730,6 +780,24 @@
     const fields = Array.isArray(snap.fields) ? snap.fields : [];
     container.innerHTML = "";
     let rendered = 0;
+    let verCnt = 0;
+    let revCnt = 0;
+    let errCnt = 0;
+    for (const f of fields) {
+      const st = (sjaFieldStatusMap.get(f.question_id || f.uid) || "").toUpperCase();
+      if (st === "VERIFIED") verCnt++;
+      else if (st === "NEEDS_REVIEW" || st === "REVIEW_REQUIRED") revCnt++;
+      else if (st === "FAILED") errCnt++;
+    }
+    const shadow = document.getElementById("sja-badge-overlay-host")?.shadowRoot;
+    if (shadow) {
+      const setTxt = (id, t) => { const n = shadow.getElementById(id); if (n) n.textContent = t; };
+      setTxt("sja-cnt-det", `Det: ${fields.length}`);
+      setTxt("sja-cnt-ver", `Ver: ${verCnt}`);
+      setTxt("sja-cnt-rev", `Rev: ${revCnt}`);
+      setTxt("sja-cnt-err", `Err: ${errCnt}`);
+    }
+    if (!sjaAnnotationsVisible) return 0;
 
     for (const f of fields) {
       if (f.hidden) continue;
@@ -1128,8 +1196,8 @@
         return res;
       };
       window.addEventListener("popstate", scheduleSnapshotBroadcast);
-      window.addEventListener("scroll", () => scheduleBadgeRefresh(80), { passive: true });
-      window.addEventListener("resize", () => scheduleBadgeRefresh(120), { passive: true });
+      window.addEventListener("scroll", () => requestAnimationFrame(() => renderFieldBadges()), { passive: true, capture: true });
+      window.addEventListener("resize", () => requestAnimationFrame(() => renderFieldBadges()), { passive: true });
       document.addEventListener("input", () => scheduleBadgeRefresh(150), true);
       document.addEventListener("change", () => scheduleBadgeRefresh(150), true);
       if (document.documentElement) {

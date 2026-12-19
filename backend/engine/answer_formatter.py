@@ -715,6 +715,27 @@ def format_fact_for_field(
             joined = val
         return FormattedAnswer(joined, "text", "location_list_text", True, source_fact_key=key)
 
+    if key in ("phone", "phone_number", "phone_with_code") or field_type == "tel":
+        meta = _q_field(question, "selector_metadata", {}) or {}
+        cc_raw = str(meta.get("country_code") or "").strip()
+        if not cc_raw:
+            try:
+                from db import get_candidate_master_profile
+                cc_raw = str((get_candidate_master_profile() or {}).get("phone_country_code") or "").strip()
+            except Exception:
+                cc_raw = ""
+        cc_digits = re.sub(r"\D", "", cc_raw)
+        raw_digits = re.sub(r"\D", "", val)
+        if cc_digits and raw_digits.startswith(cc_digits) and len(raw_digits) > len(cc_digits) + 6:
+            national = raw_digits[len(cc_digits):]
+        else:
+            national = raw_digits[-10:] if len(raw_digits) >= 10 else raw_digits
+        if meta.get("has_separate_country_selector"):
+            return FormattedAnswer(national, "phone", "phone_national", True, source_fact_key=key)
+        if cc_digits:
+            return FormattedAnswer(f"+{cc_digits}{national}", "phone", "phone_e164", True, source_fact_key=key)
+        return FormattedAnswer(national, "phone", "phone_national", True, source_fact_key=key)
+
     # Generic text/phone/email/employer/designation/education facts.
     if field_type == "date":
         return FormattedAnswer("", "date_iso", "rejected_text_for_date", False, f"Fact '{key}' is not a date", key)
