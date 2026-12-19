@@ -1175,6 +1175,98 @@ def init_db() -> None:
             "application_field_results",
         ):
             _ensure_columns(conn, _tbl, {"user_id": "TEXT DEFAULT 'user_owner'"})
+        # Universal Website-Independent Form Intelligence tables
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS fact_representations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL DEFAULT 'user_owner',
+                fact_key TEXT NOT NULL,
+                representation_key TEXT NOT NULL,
+                control_type TEXT DEFAULT 'TEXT_INPUT',
+                formatted_value TEXT NOT NULL,
+                format_spec TEXT DEFAULT '',
+                verified INTEGER DEFAULT 1,
+                source TEXT DEFAULT 'formatter',
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, fact_key, representation_key)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_repr_lookup ON fact_representations(user_id, fact_key)")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS semantic_question_mappings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL DEFAULT 'user_owner',
+                normalized_question TEXT NOT NULL,
+                semantic_intent TEXT DEFAULT '',
+                fact_key TEXT DEFAULT '',
+                expected_answer_type TEXT DEFAULT 'SHORT_TEXT',
+                compatible_controls_json TEXT DEFAULT '[]',
+                confidence REAL DEFAULT 0.0,
+                verification_status TEXT DEFAULT 'verified',
+                usage_count INTEGER DEFAULT 1,
+                portal_first_seen TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, normalized_question)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sem_map_lookup ON semantic_question_mappings(user_id, normalized_question)")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS control_metadata_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL DEFAULT 'user_owner',
+                snapshot_id TEXT NOT NULL,
+                page_url TEXT NOT NULL,
+                field_id TEXT NOT NULL,
+                control_type TEXT NOT NULL,
+                input_type TEXT DEFAULT '',
+                accessible_label TEXT DEFAULT '',
+                question_text TEXT DEFAULT '',
+                section_context TEXT DEFAULT '',
+                required INTEGER DEFAULT 0,
+                options_json TEXT DEFAULT '[]',
+                constraints_json TEXT DEFAULT '{}',
+                selector_hint TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_ctrl_snap ON control_metadata_snapshots(user_id, snapshot_id, page_url)")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS learning_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL DEFAULT 'user_owner',
+                normalized_question TEXT NOT NULL,
+                fact_key TEXT DEFAULT '',
+                portal TEXT DEFAULT '',
+                verification_status TEXT DEFAULT '',
+                learned INTEGER DEFAULT 0,
+                reason TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS document_references (
+                doc_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL DEFAULT 'user_owner',
+                doc_type TEXT DEFAULT 'resume',
+                role_track TEXT DEFAULT 'DevOps',
+                filename TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                mime_type TEXT DEFAULT 'application/pdf',
+                verified INTEGER DEFAULT 1,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
 
 
@@ -4413,5 +4505,309 @@ def list_user_applied_jobs(user_id: str, limit: int = 100) -> list[dict[str, Any
         rows = conn.execute(
             "SELECT * FROM applied_jobs WHERE COALESCE(user_id, 'user_owner') = ? ORDER BY id DESC LIMIT ?",
             (user_id, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+# ------------------------------------------------------------------
+# Universal Website-Independent Form Intelligence Repository Helpers
+# ------------------------------------------------------------------
+
+def upsert_fact_representation(
+    *,
+    user_id: str = "user_owner",
+    fact_key: str,
+    representation_key: str,
+    control_type: str,
+    formatted_value: str,
+    format_spec: str = "",
+    verified: bool = True,
+    source: str = "formatter",
+) -> dict[str, Any]:
+    now = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.execute(
+            """
+            INSERT INTO fact_representations (
+                user_id, fact_key, representation_key, control_type, formatted_value,
+                format_spec, verified, source, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, fact_key, representation_key) DO UPDATE SET
+                control_type = excluded.control_type,
+                formatted_value = excluded.formatted_value,
+                format_spec = excluded.format_spec,
+                verified = excluded.verified,
+                source = excluded.source,
+                updated_at = excluded.updated_at
+            """,
+            (
+                user_id, fact_key, representation_key, control_type, formatted_value,
+                format_spec, 1 if verified else 0, source, now,
+            ),
+        )
+        conn.commit()
+    return {
+        "user_id": user_id,
+        "fact_key": fact_key,
+        "representation_key": representation_key,
+        "control_type": control_type,
+        "formatted_value": formatted_value,
+        "format_spec": format_spec,
+        "verified": verified,
+        "source": source,
+    }
+
+
+def list_fact_representations(*, user_id: str = "user_owner", fact_key: str = "") -> list[dict[str, Any]]:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        if fact_key:
+            rows = conn.execute(
+                "SELECT * FROM fact_representations WHERE user_id = ? AND fact_key = ? ORDER BY representation_key ASC",
+                (user_id, fact_key),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM fact_representations WHERE user_id = ? ORDER BY fact_key ASC, representation_key ASC",
+                (user_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def record_verified_semantic_mapping(
+    *,
+    user_id: str = "user_owner",
+    question_text: str,
+    semantic_intent: str,
+    fact_key: str,
+    expected_answer_type: str,
+    compatible_controls: list[str] | None = None,
+    confidence: float = 0.9,
+    verification_status: str = "VERIFIED",
+    portal: str = "",
+    selector_hint: str = "",
+) -> dict[str, Any]:
+    """Learn a website-independent semantic mapping ONLY when verification succeeded. Never stores DOM selectors."""
+    now = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    norm_q = _normalize(question_text)
+    v_norm = (verification_status or "").strip().lower()
+    if selector_hint:
+        # Enforce architectural rule: DOM selectors must never be stored in reusable cross-site mappings
+        selector_hint = ""
+    if not norm_q:
+        with closing(sqlite3.connect(DB_PATH)) as conn:
+            conn.execute(
+                "INSERT INTO learning_history (user_id, normalized_question, fact_key, portal, verification_status, learned, reason, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+                (user_id, "", fact_key, portal, verification_status, "Empty question text", now),
+            )
+            conn.commit()
+        return {"learned": False, "reason": "Empty question text"}
+    if v_norm != "verified":
+        reason = f"Refused to learn from unverified status '{verification_status}'"
+        with closing(sqlite3.connect(DB_PATH)) as conn:
+            conn.execute(
+                "INSERT INTO learning_history (user_id, normalized_question, fact_key, portal, verification_status, learned, reason, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+                (user_id, norm_q, fact_key, portal, verification_status, reason, now),
+            )
+            conn.commit()
+        return {"learned": False, "reason": reason, "normalized_question": norm_q}
+    if not fact_key and not semantic_intent:
+        reason = "Missing both fact_key and semantic_intent"
+        with closing(sqlite3.connect(DB_PATH)) as conn:
+            conn.execute(
+                "INSERT INTO learning_history (user_id, normalized_question, fact_key, portal, verification_status, learned, reason, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+                (user_id, norm_q, fact_key, portal, verification_status, reason, now),
+            )
+            conn.commit()
+        return {"learned": False, "reason": reason, "normalized_question": norm_q}
+
+    compat_list = sorted({str(c).upper() for c in (compatible_controls or []) if str(c).strip()})
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        existing = conn.execute(
+            "SELECT compatible_controls_json, usage_count FROM semantic_question_mappings WHERE user_id = ? AND normalized_question = ?",
+            (user_id, norm_q),
+        ).fetchone()
+        if existing:
+            try:
+                old_compat = json.loads(existing[0] or "[]")
+            except Exception:
+                old_compat = []
+            compat_list = sorted(set(old_compat) | set(compat_list))
+            usage = int(existing[1] or 1) + 1
+            conn.execute(
+                """
+                UPDATE semantic_question_mappings
+                SET semantic_intent = ?, fact_key = ?, expected_answer_type = ?,
+                    compatible_controls_json = ?, confidence = ?, verification_status = 'verified',
+                    usage_count = ?, updated_at = ?
+                WHERE user_id = ? AND normalized_question = ?
+                """,
+                (semantic_intent, fact_key, expected_answer_type, json.dumps(compat_list), float(confidence), usage, now, user_id, norm_q),
+            )
+        else:
+            usage = 1
+            conn.execute(
+                """
+                INSERT INTO semantic_question_mappings (
+                    user_id, normalized_question, semantic_intent, fact_key, expected_answer_type,
+                    compatible_controls_json, confidence, verification_status, usage_count,
+                    portal_first_seen, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'verified', 1, ?, ?, ?)
+                """,
+                (user_id, norm_q, semantic_intent, fact_key, expected_answer_type, json.dumps(compat_list), float(confidence), portal, now, now),
+            )
+        conn.execute(
+            "INSERT INTO learning_history (user_id, normalized_question, fact_key, portal, verification_status, learned, reason, created_at) VALUES (?, ?, ?, ?, 'verified', 1, ?, ?)",
+            (user_id, norm_q, fact_key, portal, f"Stored verified semantic mapping ({semantic_intent} -> {fact_key})", now),
+        )
+        conn.commit()
+    return {
+        "learned": True,
+        "normalized_question": norm_q,
+        "semantic_intent": semantic_intent,
+        "fact_key": fact_key,
+        "expected_answer_type": expected_answer_type,
+        "compatible_controls": compat_list,
+        "usage_count": usage,
+    }
+
+
+def lookup_semantic_mapping(question_text: str, *, user_id: str = "user_owner") -> dict[str, Any] | None:
+    norm_q = _normalize(question_text)
+    if not norm_q:
+        return None
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT * FROM semantic_question_mappings WHERE user_id = ? AND normalized_question = ? AND verification_status = 'verified'",
+            (user_id, norm_q),
+        ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["compatible_controls"] = json.loads(d.get("compatible_controls_json") or "[]")
+        return d
+
+
+def list_semantic_mappings(*, user_id: str = "user_owner", limit: int = 100) -> list[dict[str, Any]]:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM semantic_question_mappings WHERE user_id = ? ORDER BY usage_count DESC, updated_at DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["compatible_controls"] = json.loads(d.get("compatible_controls_json") or "[]")
+            out.append(d)
+        return out
+
+
+def record_control_metadata_snapshot(
+    *,
+    user_id: str = "user_owner",
+    snapshot_id: str,
+    page_url: str,
+    field_id: str,
+    control_type: str,
+    input_type: str = "",
+    accessible_label: str = "",
+    question_text: str = "",
+    section_context: str = "",
+    required: bool = False,
+    options: list[str] | None = None,
+    constraints: dict[str, Any] | None = None,
+    selector_hint: str = "",
+) -> dict[str, Any]:
+    now = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.execute(
+            """
+            INSERT INTO control_metadata_snapshots (
+                user_id, snapshot_id, page_url, field_id, control_type, input_type,
+                accessible_label, question_text, section_context, required,
+                options_json, constraints_json, selector_hint, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id, snapshot_id, page_url, field_id, control_type, input_type,
+                accessible_label, question_text, section_context, 1 if required else 0,
+                json.dumps(options or []), json.dumps(constraints or {}), selector_hint, now,
+            ),
+        )
+        conn.commit()
+    return {"snapshot_id": snapshot_id, "page_url": page_url, "field_id": field_id, "control_type": control_type}
+
+
+def list_control_metadata_snapshots(*, user_id: str = "user_owner", snapshot_id: str = "", page_url: str = "", limit: int = 100) -> list[dict[str, Any]]:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        clauses = ["user_id = ?"]
+        params: list[Any] = [user_id]
+        if snapshot_id:
+            clauses.append("snapshot_id = ?")
+            params.append(snapshot_id)
+        if page_url:
+            clauses.append("page_url = ?")
+            params.append(page_url)
+        params.append(limit)
+        sql = f"SELECT * FROM control_metadata_snapshots WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ?"
+        rows = conn.execute(sql, tuple(params)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def list_learning_history(*, user_id: str = "user_owner", limit: int = 100) -> list[dict[str, Any]]:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM learning_history WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def upsert_document_reference(
+    *,
+    doc_id: str,
+    user_id: str = "user_owner",
+    doc_type: str = "resume",
+    role_track: str = "DevOps",
+    filename: str,
+    file_path: str,
+    mime_type: str = "application/pdf",
+    verified: bool = True,
+) -> dict[str, Any]:
+    now = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.execute(
+            """
+            INSERT INTO document_references (doc_id, user_id, doc_type, role_track, filename, file_path, mime_type, verified, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(doc_id) DO UPDATE SET
+                doc_type = excluded.doc_type,
+                role_track = excluded.role_track,
+                filename = excluded.filename,
+                file_path = excluded.file_path,
+                mime_type = excluded.mime_type,
+                verified = excluded.verified,
+                updated_at = excluded.updated_at
+            WHERE document_references.user_id = excluded.user_id
+            """,
+            (doc_id, user_id, doc_type, role_track, filename, file_path, mime_type, 1 if verified else 0, now),
+        )
+        conn.commit()
+    return {"doc_id": doc_id, "user_id": user_id, "doc_type": doc_type, "role_track": role_track, "filename": filename, "file_path": file_path}
+
+
+def list_document_references(*, user_id: str = "user_owner") -> list[dict[str, Any]]:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM document_references WHERE user_id = ? ORDER BY doc_type ASC, role_track ASC",
+            (user_id,),
         ).fetchall()
         return [dict(r) for r in rows]
