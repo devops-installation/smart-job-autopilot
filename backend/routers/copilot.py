@@ -113,3 +113,89 @@ def api_upsert_user_fact(req: UserFactRequest, user=Depends(get_current_user)):
 @router.get("/api/v1/user/applications")
 def api_get_user_applications(user=Depends(get_current_user)):
     return {"user_id": user["user_id"], "items": list_user_applied_jobs(user["user_id"])}
+
+
+class UniversalFieldAnalyzeRequest(BaseModel):
+    snapshot_id: str
+    page_url: str
+    field_id: str
+    tag_name: str = "input"
+    input_type: str = "text"
+    role: str = ""
+    visible_label: str = ""
+    accessible_label: str = ""
+    question_text: str = ""
+    section_context: str = ""
+    required: bool = False
+    disabled: bool = False
+    hidden: bool = False
+    current_value: str = ""
+    options: list[str] = []
+    constraints: dict = {}
+    selector_hint: str = ""
+    portal: str = "generic"
+    company: str = ""
+    job_title: str = ""
+    job_description: str = ""
+    job_location: str = ""
+    has_separate_country_selector: bool = False
+    country_code: str = ""
+    associated_upload_widget: bool = False
+    is_react_controlled: bool = False
+
+
+class UniversalLearnRequest(BaseModel):
+    question_text: str
+    semantic_intent: str
+    fact_key: str
+    expected_answer_type: str
+    control_type: str
+    verification_status: str
+    portal: str = ""
+    confidence: float = 0.95
+
+
+@router.post("/api/v1/universal/analyze-field")
+def api_universal_analyze_field(req: UniversalFieldAnalyzeRequest, user=Depends(get_optional_user)):
+    from engine.universal_pipeline import UniversalFieldDescriptor, UniversalFormPipeline
+
+    desc = UniversalFieldDescriptor(**req.model_dump())
+    return UniversalFormPipeline.analyze_field(desc, user_id=user["user_id"])
+
+
+@router.post("/api/v1/universal/learn")
+def api_universal_learn(req: UniversalLearnRequest, user=Depends(get_optional_user)):
+    from engine.universal_pipeline import ReviewAndLearningEngine
+
+    return ReviewAndLearningEngine.record_verification_outcome(
+        user_id=user["user_id"],
+        question_text=req.question_text,
+        semantic_intent=req.semantic_intent,
+        fact_key=req.fact_key,
+        expected_answer_type=req.expected_answer_type,
+        control_type=req.control_type,
+        verification_status=req.verification_status,
+        portal=req.portal,
+        confidence=req.confidence,
+    )
+
+
+@router.get("/api/v1/universal/representations")
+def api_universal_representations(fact_key: str = "", user=Depends(get_optional_user)):
+    from db import list_fact_representations
+
+    return {"user_id": user["user_id"], "items": list_fact_representations(user_id=user["user_id"], fact_key=fact_key)}
+
+
+@router.get("/api/v1/universal/mappings")
+def api_universal_mappings(limit: int = 100, user=Depends(get_optional_user)):
+    from db import list_semantic_mappings
+
+    return {"user_id": user["user_id"], "items": list_semantic_mappings(user_id=user["user_id"], limit=limit)}
+
+
+@router.get("/api/v1/universal/learning-history")
+def api_universal_learning_history(limit: int = 100, user=Depends(get_optional_user)):
+    from db import list_learning_history
+
+    return {"user_id": user["user_id"], "items": list_learning_history(user_id=user["user_id"], limit=limit)}
