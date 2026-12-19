@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" type="image/png" href="icons/icon32.png" />
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --card-bg: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --input-bg: #ffffff;
+      --input-border: #cbd5e1;
+      --tab-bg: #ffffff;
+      --tab-text: #334155;
+      --accent: #4f46e5;
+      --accent-hover: #4338ca;
+      --snap-bg: #eef2ff;
+      --snap-border: #c7d2fe;
+      --snap-text: #1e1b4b;
+      --semi-bg: #ecfdf5;
+      --semi-border: #6ee7b7;
+      --semi-text: #065f46;
+      --status-bg: #f8fafc;
+      --bridge-bg: #f8fafc;
+    }
+    body.dark {
+      --bg: #0b1120;
+      --card-bg: #111827;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --input-bg: #0f172a;
+      --input-border: #334155;
+      --tab-bg: #1e293b;
+      --tab-text: #cbd5e1;
+      --accent: #6366f1;
+      --accent-hover: #4f46e5;
+      --snap-bg: #1e1b4b;
+      --snap-border: #3730a3;
+      --snap-text: #e0e7ff;
+      --semi-bg: #064e3b;
+      --semi-border: #059669;
+      --semi-text: #a7f3d0;
+      --status-bg: #0f172a;
+      --bridge-bg: #0f172a;
+    }
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; width: 100%; min-width: 320px; padding: 10px; margin: 0; color: var(--text); background: var(--bg); transition: background 0.2s, color 0.2s; }
+    .app-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; padding: 6px 8px; background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: var(--text); }
+    .brand img { width: 20px; height: 20px; border-radius: 5px; }
+    .theme-btn { width: 30px; height: 30px; margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--tab-bg); color: var(--tab-text); border: 1px solid var(--input-border); cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.15s; }
+    .theme-btn:hover { border-color: var(--accent); transform: scale(1.06); }
+    .theme-btn svg { width: 16px; height: 16px; display: block; }
+    .portal-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 8px; }
+    .portal-tab { padding: 6px 4px; text-align: center; cursor: pointer; font-weight: 600; font-size: 11px; background: var(--tab-bg); border: 1px solid var(--input-border); border-radius: 6px; color: var(--tab-text); transition: all 0.15s; }
+    .portal-tab.active { background: linear-gradient(135deg, #4f46e5, #06b6d4); color: #ffffff; border-color: transparent; box-shadow: 0 2px 6px rgba(79,70,229,0.28); }
+    .card { border: 1px solid var(--border); border-radius: 8px; padding: 9px; background: var(--card-bg); margin-bottom: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+    .section-title { font-size: 11px; font-weight: 700; color: var(--text); text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
+    label { display: block; font-size: 11px; font-weight: 600; margin-top: 6px; color: var(--muted); }
+    input, select, textarea { width: 100%; padding: 5px 7px; margin-top: 2px; font-size: 11px; border: 1px solid var(--input-border); border-radius: 6px; background: var(--input-bg); color: var(--text); }
+    .row2 { display: flex; gap: 6px; }
+    .row2 > div { flex: 1; }
+    .row3 { display: flex; gap: 6px; }
+    .row3 > div { flex: 1; }
+    .toggle-row { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 11px; color: var(--text); font-weight: normal; cursor: pointer; }
+    .toggle-row input[type="checkbox"] { width: auto; margin: 0; }
+    .semi-badge { background: var(--semi-bg); color: var(--semi-text); border: 1px solid var(--semi-border); padding: 5px 7px; border-radius: 6px; font-size: 10px; margin-top: 6px; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    button { width: 100%; padding: 8px; margin-top: 6px; cursor: pointer; font-weight: 600; font-size: 12px; border: none; color: #ffffff; border-radius: 6px; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .blue { background: linear-gradient(135deg, #4f46e5, #2563eb); }
+    .green { background: #059669; }
+    .amber { background: #d97706; }
+    .red { background: #dc2626; }
+    .gray { background: #475569; }
+    .bridge-box { display:flex; justify-content:space-between; align-items:center; font-size:11px; margin-bottom:6px; padding:5px 7px; background:var(--bridge-bg); border:1px solid var(--border); border-radius:6px; }
+    #snapshotBar { font-size: 10px; color: var(--snap-text); background: var(--snap-bg); border: 1px solid var(--snap-border); padding: 6px 8px; border-radius: 6px; margin-bottom: 8px; }
+    #status { margin-top: 6px; font-size: 11px; color: var(--text); background: var(--status-bg); padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; }
+    #qaBankList { max-height:130px; overflow-y:auto; margin-top:6px; font-size:11px; border:1px solid var(--input-border); padding:4px; background:var(--input-bg); color:var(--text); border-radius:6px; }
+    #liveMonitor { margin-top: 8px; padding: 9px; background: #090d16; color: #e2e8f0; border: 1px solid #1e293b; border-radius: 8px; font-size: 11px; }
+    .mon-row { margin-top: 2px; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <div class="app-header">
+    <div class="brand">
+      <img src="icons/icon32.png" alt="Autopilot" />
+      <span>Smart Job Autopilot</span>
+    </div>
+    <button id="themeToggleBtn" type="button" class="theme-btn" title="Switch to Night Mode" aria-label="Toggle Night Mode">
+      <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+      <svg id="themeIconSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+    </button>
+  </div>
+  <!-- UNIFIED TOP PORTAL SWITCHER -->
+  <div class="portal-bar" id="portalBar">
+    <div class="portal-tab active" data-portal="copilot" data-panel="portalActionPanel">Co-Pilot</div>
+    <div class="portal-tab" data-portal="workday" data-panel="portalActionPanel">Workday</div>
+    <div class="portal-tab" data-portal="naukri" data-panel="naukriActionPanel">Naukri (2)</div>
+    <div class="portal-tab" data-portal="linkedin" data-panel="portalActionPanel">LinkedIn</div>
+    <div class="portal-tab" data-portal="board" data-panel="portalActionPanel">Indeed / Hirist / Instahyre</div>
+    <div class="portal-tab" data-portal="profile" data-panel="profilePanel">Profile / Q&amp;A</div>
+  </div>
+
+  <!-- LIVE SNAPSHOT STRIP FROM content.js -->
+  <div id="snapshotBar">
+    <strong>DOM Snapshot:</strong> <span id="snapSummary">Scanning current tab...</span>
+    <button id="snapshotSaveBtn" type="button" class="blue" style="margin-top:6px; padding:6px 8px; font-size:11px;">Snapshot &amp; Save Answered Questions</button>
+    <div id="snapshotSaveStatus" style="margin-top:5px; font-size:10px; line-height:1.35; display:none;"></div>
+    <div id="snapshotReviewBox" style="display:none; margin-top:6px; max-height:210px; overflow-y:auto; border:1px solid var(--border); border-radius:6px; padding:6px; background:var(--card-bg);"></div>
+  </div>
+
+  <!-- SHARED PERSISTENT PREFERENCES BAR (Applied across all portals; personal details remain in backend/profile_data.json) -->
+  <div id="sharedPrefsCard" class="card">
+    <div class="section-title">
+      <span>Shared Search &amp; Safety Preferences</span>
+      <span id="detectedPortalBadge" style="color:#2563eb; font-weight:bold;">AUTO</span>
+    </div>
+    <label for="keywords">Target Keywords</label>
+    <input id="keywords" value="Cloud Engineer, DevOps Engineer, AWS, Azure, GCP, Kubernetes, SRE" />
+    <label for="locations">Target Locations</label>
+    <input id="locations" value="Mumbai, Navi Mumbai, Thane, Pune, Remote" />
+
+    <div class="row3">
+      <div>
+        <label for="experience">Exp (Yrs)</label>
+        <input id="experience" type="number" min="0" max="15" value="6" />
+      </div>
+      <div>
+        <label for="freshness">Freshness</label>
+        <select id="freshness">
+          <option value="1" selected>Last 1 Day</option>
+          <option value="3">Last 3 Days</option>
+          <option value="7">Last 7 Days</option>
+        </select>
+      </div>
+      <div>
+        <label for="max_jobs">Limit</label>
+        <input id="max_jobs" type="number" min="1" max="50" value="2" />
+      </div>
+    </div>
+
+    <div class="row2">
+      <div>
+        <label for="work_mode">Work Mode</label>
+        <select id="work_mode">
+          <option value="Hybrid" selected>Hybrid</option>
+          <option value="Remote">Remote</option>
+          <option value="Work from office">Work from office</option>
+          <option value="All">All</option>
+        </select>
+      </div>
+      <div>
+        <label for="aiProvider">AI Brain Tab</label>
+        <select id="aiProvider">
+          <option value="chatgpt" selected>ChatGPT (chatgpt.com)</option>
+          <option value="gemini">Gemini (gemini.google.com)</option>
+        </select>
+      </div>
+    </div>
+
+    <label class="toggle-row">
+      <input id="semiAutoMode" type="checkbox" checked />
+      <span><strong>Semi-Automation Mode (Default ON):</strong> Fill &amp; attach resume, pause + highlight Submit green</span>
+    </label>
+    <div class="semi-badge" id="semiAutoHint">
+      Safety active: Submit button is highlighted in green for your review and never clicked automatically.
+    </div>
+  </div>
+
+  <!-- UNIFIED PORTAL PANEL (Co-Pilot, Workday, LinkedIn, Indeed/Hirist/Instahyre) -->
+  <div id="portalActionPanel" class="panel active card">
+    <div class="section-title">
+      <span id="portalPanelTitle">Co-Pilot (Unified Engine)</span>
+      <span style="font-weight:normal; color:#64748b;">Uses SQLite + profile_data.json</span>
+    </div>
+    <div class="bridge-box">
+      <span><strong>ChatGPT Bridge:</strong> <span id="chatgptConnBadge" style="font-weight:bold; color:#64748b;">Checking...</span></span>
+      <button id="checkChatgptBtn" class="gray" style="width:auto; margin:0; padding:2px 8px; font-size:10px;">Check</button>
+    </div>
+    <div id="workdayOptions" style="display:none;">
+      <label class="toggle-row">
+        <input id="wdAutoNext" type="checkbox" />
+        <span>Auto-click intermediate "Save and Continue" (blocks final Submit)</span>
+      </label>
+    </div>
+    <button id="applyFiltersBtn" class="gray">1. Apply Keywords &amp; Filters to Portal Tab</button>
+    <button id="fillPortalBtn" class="blue">2. Scan Form, Attach Resume &amp; Auto-Fill</button>
+    <button id="retryPortalBtn" class="amber" style="display:none;">Retry Recoverable / Unresolved Fields</button>
+    <button id="markAppliedBtn" class="green">3. Mark Reviewed / Applied -&gt; Log Sheet</button>
+  </div>
+
+  <!-- NAUKRI BATCH PANEL (Same Shared Engine + Limit=2 + Semi-Auto Gate) -->
+  <div id="naukriActionPanel" class="panel card">
+    <div class="section-title">
+      <span>Naukri Search &amp; Batch Engine</span>
+      <span style="font-weight:normal; color:#64748b;">Safe Test Limit: 2</span>
+    </div>
+    <label for="target_keywords">Allowlist Role Keywords</label>
+    <input id="target_keywords" value="cloud, devops, sre, site reliability, kubernetes, terraform, aws, azure, gcp, platform, infrastructure, architect" />
+    <label for="excluded_keywords">Excluded Keywords (Blocklist)</label>
+    <input id="excluded_keywords" value="developer, python lead, database, dba, cyber security, security, support, ai engineer, ml engineer, data scientist, full stack, fullstack, frontend, backend, qa, test" />
+    <button id="startNaukriBtn" class="blue">Start Naukri Batch</button>
+    <button id="naukriNextBtn" class="amber" style="display:none;">Skip Review Pause / Continue Next Job</button>
+    <button id="stopNaukriBtn" class="red">Stop Batch</button>
+    <button id="exportCsvBtn" class="gray">Download CSV Backup</button>
+  </div>
+
+  <!-- PROFILE JSON & Q&A KNOWLEDGE BANK (No duplicate personal form fields) -->
+  <div id="profilePanel" class="panel card">
+    <div class="section-title">
+      <span>backend/profile_data.json &amp; Q&amp;A Bank</span>
+    </div>
+    <label for="profileJson">Profile JSON (Source of Truth)</label>
+    <textarea id="profileJson" rows="8"></textarea>
+    <button id="saveProfileBtn" class="green">Save Profile JSON</button>
+
+    <div id="manualQaSection">
+      <label style="margin-top:10px;">Q&amp;A Knowledge Bank</label>
+      <input id="qaNewQ" placeholder="Question..." />
+      <input id="qaNewA" placeholder="Verified Answer..." />
+      <button id="qaAddBtn" class="blue">Save Q&amp;A Entry</button>
+      <div id="qaBankList"></div>
+    </div>
+  </div>
+
+  <div id="status">Ready. Semi-Auto Mode ON. Ensure Chrome runs with --remote-debugging-port=9222.</div>
+
+  <div id="liveMonitor">
+    <div style="font-weight:bold; color:#38bdf8; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center;">
+      <span>Live Activity Monitor: <span id="monStep">IDLE</span></span>
+      <span id="monScope" style="font-size:10px; color:#a5f3fc; font-weight:normal;">Scope: page</span>
+    </div>
+    <div class="mon-row"><strong>Current Job:</strong> <span id="monJob">-</span></div>
+    <div class="mon-row"><strong>Company:</strong> <span id="monCompany">-</span> | <strong>Location:</strong> <span id="monLocation">-</span></div>
+    <div class="mon-row"><strong>Turn / Q #:</strong> <span id="monTurn">0</span> / <span id="monQNum">0</span> | <strong>Request ID:</strong> <span id="monReqId">-</span></div>
+    <div class="mon-row"><strong>Question:</strong> <span id="monQuestion">-</span></div>
+    <div class="mon-row"><strong>Category:</strong> <span id="monCategory">-</span> | <strong>Field:</strong> <span id="monTargetField">-</span></div>
+    <div class="mon-row"><strong>ChatGPT Req/Res:</strong> <span id="monChatgptReq">IDLE</span> / <span id="monChatgptRes">IDLE</span></div>
+    <div class="mon-row"><strong>Generated Answer:</strong> <span id="monAnswer">-</span></div>
+    <div class="mon-row"><strong>Inject/Verify:</strong> <span id="monInjectStatus">IDLE</span> / <span id="monVerifyStatus">IDLE</span></div>
+    <div class="mon-row"><strong>Execution:</strong> <span id="monExecStatus">IDLE</span></div>
+    <div class="mon-row" style="margin-top:4px; color:#cbd5e1;">
+      <strong>Detected:</strong> <span id="monQDetected">0</span> |
+      <strong>AI Sent:</strong> <span id="monAiSent">0</span> |
+      <strong>AI Recv:</strong> <span id="monAiRecv">0</span>
+    </div>
+    <div class="mon-row" style="margin-top:2px;">
+      <strong>Filled:</strong> <span id="monFilled">0</span> |
+      <strong>Verified:</strong> <span id="monVerified">0</span> |
+      <strong>Completed:</strong> <span id="monCompleted">0</span> |
+      <strong>Failed:</strong> <span id="monFailed">0</span> |
+      <strong>Review:</strong> <span id="monReview">0</span>
+    </div>
+    <div class="mon-row" style="margin-top:2px; color:#94a3b8;">
+      <strong>Naukri Applied:</strong> <span id="monApplied">0</span> |
+      <strong>Skipped:</strong> <span id="monSkipped">0</span>
+    </div>
+    <div id="monErrors" class="mon-row" style="margin-top:4px; color:#fb923c; font-weight:bold; display:none;"></div>
+    <div id="monDiagnostics" class="mon-row" style="margin-top:4px; padding:4px 6px; background:#1e293b; border-radius:4px; font-size:10px; color:#cbd5e1; display:none;"></div>
+    <div id="aiFieldSummary" class="mon-row" style="margin-top:4px; max-height:110px; overflow-y:auto; color:#e2e8f0;"></div>
+    <button id="debugCaptureBtn" class="gray" style="margin-top:6px; padding:5px; font-size:10px;">Debug: capture open pop-up / page</button>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

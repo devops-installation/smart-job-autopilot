@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ChatGPT</title>
+</head>
+<body>
+  <main id="chatThread"></main>
+  <div style="margin-top:16px;">
+    <div id="prompt-textarea" class="ProseMirror" contenteditable="true" role="textbox" aria-label="Message ChatGPT" style="min-height:40px; padding:8px; border:1px solid #cbd5e1;"></div>
+    <button id="sendBtn" data-testid="send-button" type="button">Send</button>
+    <button id="stopBtn" data-testid="stop-button" type="button" style="display:none;">Stop generating</button>
+  </div>
+
+  <script>
+    const thread = document.getElementById("chatThread");
+    const promptBox = document.getElementById("prompt-textarea");
+    const sendBtn = document.getElementById("sendBtn");
+    const stopBtn = document.getElementById("stopBtn");
+
+    function appendTurn(role, text) {
+      const div = document.createElement("div");
+      div.setAttribute("data-message-author-role", role);
+      div.innerText = text;
+      thread.appendChild(div);
+      return div;
+    }
+
+    // Seed an earlier unrelated turn to verify bridge NEVER reuses stale assistant responses
+    appendTurn("user", "[Request ID: REQ-000] What is your notice period?");
+    appendTurn("assistant", "Immediate");
+
+    sendBtn.addEventListener("click", () => {
+      const prompt = (promptBox.innerText || "").trim();
+      if (!prompt) return;
+      appendTurn("user", prompt);
+      promptBox.innerText = "";
+
+      stopBtn.style.display = "inline-block";
+      const match = prompt.match(/Request ID:\s*(REQ-\d+)/i);
+      const reqTag = match ? match[1] : "REQ-UNKNOWN";
+
+      let reply = "5";
+      if (/overall experience/i.test(prompt)) {
+        reply = `[${reqTag}] I have 5 years of overall experience in Cloud and DevOps engineering across AWS, Kubernetes, and Terraform.`;
+      } else if (/preferred location/i.test(prompt)) {
+        reply = `[${reqTag}] Mumbai, Navi Mumbai, Thane, Pune, and Remote.`;
+      } else {
+        reply = `[${reqTag}] Verified answer for ${reqTag}`;
+      }
+
+      setTimeout(() => {
+        appendTurn("assistant", reply);
+        stopBtn.style.display = "none";
+      }, 150);
+    });
+  </script>
+</body>
+</html>

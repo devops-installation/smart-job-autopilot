@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>DevOps Engineer 2026 - Infosys | naukri.com</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 16px; }
+    .chatbot_Drawer.chatbot_right {
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: 420px;
+      height: 100vh;
+      background: #ffffff;
+      border-left: 1px solid #e2e8f0;
+      z-index: 1200;
+      padding: 16px;
+      box-sizing: border-box;
+      overflow-y: auto;
+    }
+    .botMsg.msg {
+      background: #f1f5f9;
+      padding: 10px 12px;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      font-weight: 600;
+    }
+    .mcc__checkbox {
+      display: none;
+    }
+    .mcc__label {
+      display: inline-block;
+      padding: 8px 10px;
+      margin: 4px 0;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      cursor: pointer;
+      width: calc(100% - 22px);
+    }
+    .mcc__checkbox:checked + .mcc__label {
+      border-color: #2563eb;
+      background: #eff6ff;
+      font-weight: bold;
+    }
+    .sendMsgbtn_container { margin-top: 14px; }
+    .sendMsg {
+      text-align: center;
+      padding: 10px;
+      border-radius: 6px;
+      background: #2563eb;
+      color: #ffffff;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .send.disabled .sendMsg {
+      background: #93c5fd;
+      cursor: not-allowed;
+      opacity: 0.55;
+    }
+    .d-none { display: none; }
+  </style>
+</head>
+<body>
+  <div id="bgJobPage">
+    <h1>DevOps Engineer 2026 - Infosys</h1>
+    <div class="srp-jobtuple-wrapper">Pune, Bengaluru</div>
+  </div>
+
+  <!-- Exact real Naukri chatbot drawer captured in logs/debug/apply_timeout_naukri_20261215_115715_800635.json -->
+  <div id="_hpymm7dkxDrawer" class="chatbot_Drawer chatbot_right" data-autopilot-active-overlay="true">
+    <div class="chatbot_DrawerContentWrapper">
+      <div class="chatbot_Nav" id="_hpymm7dkxNavbar">
+        <div class="crossIcon chatBot chatBot-ic-cross" style="margin-left:8px"></div>
+      </div>
+      <div class="chatbot_MessageContainer" id="_hpymm7dkxMessages">
+        <ul class="list" id="chatList__hpymm7dkxMessages">
+          <li class="botLogo chatbot_ListItem">
+            <div class="chipMsg">
+              <span>NaukriBot</span>
+            </div>
+          </li>
+          <li class="botItem chatbot_ListItem">
+            <div class="botMsg msg ">
+              <div>
+                <span>Please select the city you are currently residing or willing to relocate to</span>
+              </div>
+            </div>
+          </li>
+        </ul>
+        <div class="multiselectcheckboxes" id="multiselectcheckboxes__hpymm7dkxMessages">
+          <div id="_hpymm7dkxMultiSelectCheckbox">
+            <div class="multicheckboxes-container" id="mcc__hpymm7dkxMultiSelectCheckbox">
+              <input type="checkbox" id="Bengaluru" name="Bengaluru" value="Bengaluru" class="mcc__checkbox" data-val="multiselect" data-index="0">
+              <label for="Bengaluru" class="mcc__label">Bengaluru</label><br>
+
+              <input type="checkbox" id="Thiruvananthapuram, Kerala" name="Thiruvananthapuram, Kerala" value="Thiruvananthapuram, Kerala" class="mcc__checkbox" data-val="multiselect" data-index="1">
+              <label for="Thiruvananthapuram, Kerala" class="mcc__label">Thiruvananthapuram, Kerala</label><br>
+
+              <input type="checkbox" id="Pune, Maharashtra" name="Pune, Maharashtra" value="Pune, Maharashtra" class="mcc__checkbox" data-val="multiselect" data-index="2">
+              <label for="Pune, Maharashtra" class="mcc__label">Pune, Maharashtra</label><br>
+
+              <input type="checkbox" id="Gurgaon" name="Gurgaon" value="Gurgaon" class="mcc__checkbox" data-val="multiselect" data-index="3">
+              <label for="Gurgaon" class="mcc__label">Gurgaon</label><br>
+            </div>
+          </div>
+        </div>
+        <div id="_hpymm7dkxFooter" class="footerWrapper">
+          <div class="footerInputBoxWrapper">
+            <div id="_hpymm7dkxInputBox" class="d-none chatbot_SendMessageContainer">
+              <div class="chatbot_InputContainer inputContainer-focus">
+                <div class="textAreaWrapper">
+                  <div id="userInput__hpymm7dkxInputBox" class="textArea" contenteditable="true" data-placeholder="Type message here..."></div>
+                  <span class="chatBot chatBot-add-round add-icon d-none p-events-none" id="add-icon__hpymm7dkxInputBox"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="sendMsgbtn_container__hpymm7dkxInputBox" class="sendMsgbtn_container">
+        <div id="sendMsg__hpymm7dkxInputBox" class="send disabled">
+          <div class="sendMsg" tabindex="0">Save</div>
+        </div>
+      </div>
+      <div class="chatbot_loadMore" id="_hpymm7dkxLoadMoreLayer"></div>
+      <form>
+        <input class="chatbot_Uploader" type="file" id="_hpymm7dkxUploader" accept="">
+      </form>
+    </div>
+    <div id="_hpymm7dkx2" class="chatbot_Overlay show"></div>
+  </div>
+
+  <script>
+    const sendWrap = document.getElementById("sendMsg__hpymm7dkxInputBox");
+    const sendBtn = sendWrap.querySelector(".sendMsg");
+    const msgBox = document.getElementById("_hpymm7dkxMessages");
+    const cbs = Array.from(document.querySelectorAll(".mcc__checkbox"));
+
+    cbs.forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const anyChecked = cbs.some((c) => c.checked);
+        sendWrap.classList.toggle("disabled", !anyChecked);
+      });
+    });
+
+    sendBtn.addEventListener("click", () => {
+      if (sendWrap.classList.contains("disabled")) return;
+      msgBox.innerHTML = `<div class="botMsg msg" style="background:#dcfce7;color:#166534;">Applied to DevOps Engineer 2026 at Infosys!</div>`;
+    });
+  </script>
+</body>
+</html>

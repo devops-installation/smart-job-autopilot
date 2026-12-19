@@ -1,0 +1,165 @@
+import { useEffect, useState } from "react";
+import { Activity, AlertTriangle, BookOpen, Briefcase, LayoutDashboard, UserCheck, Wifi, WifiOff } from "lucide-react";
+import { ApplicationDrawer } from "./components/ApplicationDrawer";
+import { ApplicationsPage } from "./pages/ApplicationsPage";
+import { AutomationPage } from "./pages/AutomationPage";
+import { DashboardPage } from "./pages/DashboardPage";
+import { DiagnosticsPage } from "./pages/DiagnosticsPage";
+import { KnowledgeBasePage } from "./pages/KnowledgeBasePage";
+import { ProfileResumesPage } from "./pages/ProfileResumesPage";
+import { api, WS_URL } from "./services/api";
+import type { DashboardResponse, NavTab } from "./types";
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
+  const [liveStatus, setLiveStatus] = useState<Record<string, any>>({});
+  const [wsConnected, setWsConnected] = useState(false);
+  const [wsEvents, setWsEvents] = useState<Array<{ event: string; message?: string; timestamp?: string }>>([]);
+  const [selectedAppId, setSelectedAppId] = useState<number | null>(null);
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const [apiError, setApiError] = useState("");
+
+  async function refreshAll() {
+    try {
+      const [d, s] = await Promise.all([api.getDashboard(), api.getStatus()]);
+      setDashboard(d);
+      setLiveStatus(s);
+      setApiError("");
+    } catch (e: any) {
+      setApiError(e.message || "Backend offline on 127.0.0.1:8765");
+    }
+  }
+
+  useEffect(() => {
+    refreshAll();
+    const timer = setInterval(refreshAll, 5000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let closed = false;
+    function connect() {
+      ws = new WebSocket(WS_URL);
+      ws.onopen = () => setWsConnected(true);
+      ws.onclose = () => {
+        setWsConnected(false);
+        if (!closed) setTimeout(connect, 2500);
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const data = JSON.parse(ev.data);
+          if (data.event && data.event !== "connected" && data.event !== "pong") {
+            setWsEvents((prev) => [data, ...prev].slice(0, 40));
+            setRefreshSignal((n) => n + 1);
+            refreshAll();
+          }
+          if (data.state) {
+            setLiveStatus((prev) => ({ ...prev, ...data.state }));
+          }
+        } catch (_) {}
+      };
+    }
+    connect();
+    return () => {
+      closed = true;
+      ws?.close();
+    };
+  }, []);
+
+  const triggerRefresh = () => {
+    setRefreshSignal((n) => n + 1);
+    refreshAll();
+  };
+
+  const pendingBadge = dashboard?.metrics?.pending_questions || 0;
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-title">SMART JOB AUTOPILOT</div>
+          <div className="brand-sub">AI Career Command Center</div>
+        </div>
+
+        <button className={`nav-item ${activeTab === "overview" ? "active" : ""}`} onClick={() => setActiveTab("overview")}>
+          <LayoutDashboard size={17} /> Dashboard
+        </button>
+        <button className={`nav-item ${activeTab === "applications" ? "active" : ""}`} onClick={() => setActiveTab("applications")}>
+          <Briefcase size={17} /> Applications CRM
+        </button>
+        <button className={`nav-item ${activeTab === "knowledge" ? "active" : ""}`} onClick={() => setActiveTab("knowledge")}>
+          <BookOpen size={17} /> Knowledge Base
+          {pendingBadge > 0 && <span className="nav-badge">{pendingBadge}</span>}
+        </button>
+        <button className={`nav-item ${activeTab === "automation" ? "active" : ""}`} onClick={() => setActiveTab("automation")}>
+          <Activity size={17} /> Live Automation
+        </button>
+        <button className={`nav-item ${activeTab === "diagnostics" ? "active" : ""}`} onClick={() => setActiveTab("diagnostics")}>
+          <AlertTriangle size={17} /> Diagnostics
+        </button>
+        <button className={`nav-item ${activeTab === "profile" ? "active" : ""}`} onClick={() => setActiveTab("profile")}>
+          <UserCheck size={17} /> Profile &amp; Resumes
+        </button>
+
+        <div className="sidebar-footer">
+          <div>Backend: <strong>{apiError ? "Offline" : "127.0.0.1:8765"}</strong></div>
+          <div style={{ marginTop: 4 }}>Step: <strong>{liveStatus?.step || "IDLE"}</strong></div>
+        </div>
+      </aside>
+
+      <div className="main-col">
+        <header className="topbar">
+          <div style={{ fontSize: 13, color: "#475569" }}>
+            Welcome back · Canonical database: <code>backend/naukri_applier.db</code>
+          </div>
+          <div className="health-pills">
+            <span className={`pill ${apiError ? "err" : "ok"}`}>
+              {apiError ? "FastAPI Offline" : "FastAPI Online"}
+            </span>
+            <span className={`pill ${dashboard?.health?.cdp_connected ? "ok" : "warn"}`}>
+              {dashboard?.health?.cdp_connected ? `Chrome CDP (${dashboard.health.active_tabs} tabs)` : "Chrome CDP Offline"}
+            </span>
+            <span className={`pill ${wsConnected ? "ok" : "warn"}`}>
+              {wsConnected ? <Wifi size={12} /> : <WifiOff size={12} />}
+              {wsConnected ? "WS Live" : "WS Reconnecting"}
+            </span>
+          </div>
+        </header>
+
+        <main className="workspace">
+          {apiError && (
+            <div className="card" style={{ marginBottom: 16, borderColor: "#fecaca", background: "#fef2f2", color: "#991b1b" }}>
+              Cannot reach FastAPI backend ({apiError}). Ensure <code>uvicorn main:app --host 127.0.0.1 --port 8765</code> is running.
+            </div>
+          )}
+
+          {activeTab === "overview" && (
+            <DashboardPage data={dashboard} onSelectApp={setSelectedAppId} onNavigate={setActiveTab} />
+          )}
+          {activeTab === "applications" && (
+            <ApplicationsPage onSelectApp={setSelectedAppId} refreshSignal={refreshSignal} onMutated={triggerRefresh} />
+          )}
+          {activeTab === "knowledge" && (
+            <KnowledgeBasePage refreshSignal={refreshSignal} onMutated={triggerRefresh} />
+          )}
+          {activeTab === "automation" && (
+            <AutomationPage status={liveStatus} wsEvents={wsEvents} onRefresh={triggerRefresh} />
+          )}
+          {activeTab === "diagnostics" && (
+            <DiagnosticsPage status={liveStatus} wsEvents={wsEvents} apiOffline={Boolean(apiError)} />
+          )}
+          {activeTab === "profile" && <ProfileResumesPage />}
+        </main>
+      </div>
+
+      <ApplicationDrawer
+        appId={selectedAppId}
+        onClose={() => setSelectedAppId(null)}
+        onUpdated={triggerRefresh}
+      />
+    </div>
+  );
+}
+export default App;

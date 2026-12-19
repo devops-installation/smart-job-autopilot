@@ -1,0 +1,10 @@
+{
+  "on_no_matching_location": "skip",
+  "pause_before_chat_save": false,
+  "max_turns_per_job": 15,
+  "ai_timeout_sec": 90,
+  "turn_reaction_timeout_sec": 15,
+  "overlay_watch_timeout_sec": 10,
+  "focus_ai_tab": false,
+  "confidence_threshold": 0.72
+}

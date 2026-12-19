@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Custom Framework Portal | careers.example.com</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 20px; max-width: 720px; margin: auto; }
+    .hidden-copy { display: none; }
+    .zero-copy { width: 0; height: 0; overflow: hidden; opacity: 0; }
+    .field-row { margin-bottom: 14px; }
+    .field-row label { display: block; font-weight: bold; margin-bottom: 4px; }
+    .field-row input, .field-row select { width: 100%; padding: 8px; box-sizing: border-box; }
+    .phone-composite { display: flex; gap: 8px; }
+    .phone-composite .cc-wrap { width: 140px; }
+    .phone-composite .num-wrap { flex: 1; }
+    .err-txt { color: #dc2626; font-size: 12px; margin-top: 3px; font-weight: bold; }
+    .actions { display: flex; gap: 10px; margin-top: 18px; }
+    .btn { padding: 10px 18px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; }
+    .btn-next { background: #2563eb; color: #fff; }
+    .btn-submit { background: #059669; color: #fff; }
+    .btn-cancel { background: #475569; color: #fff; }
+  </style>
+</head>
+<body>
+  <h1 id="jobTitle">Cloud DevOps Engineer</h1>
+
+  <!-- Hidden duplicate form copy that MUST NEVER be stamped or counted -->
+  <div class="hidden-copy" aria-hidden="false">
+    <label for="hid_first">First Name *</label>
+    <input id="hid_first" name="firstName" type="text" />
+    <label for="hid_last">Last Name *</label>
+    <input id="hid_last" name="lastName" type="text" />
+  </div>
+  <div class="zero-copy">
+    <label for="zero_notice">Notice Period</label>
+    <input id="zero_notice" type="text" />
+  </div>
+
+  <form id="mainApplicationForm">
+    <!-- Intentionally placed Last Name BEFORE First Name -->
+    <div class="field-row input-row" id="row_last">
+      <label for="lastNameInput">Last Name *</label>
+      <input id="lastNameInput" name="lastName" autocomplete="family-name" aria-required="true" />
+      <p class="input-row__validation" id="err_last" style="display:none;">The Last Name field is required.</p>
+    </div>
+
+    <!-- Custom Shadow DOM <oj-input-text> component rejecting isTrusted=false (Step 1) and execCommand without trusted keydown (Step 2), accepting only Step 3! -->
+    <div class="field-row input-row" id="row_first">
+      <label for="ojFirstName">First Name *</label>
+      <oj-input-text id="ojFirstName" required="true" label-text="First Name *"></oj-input-text>
+      <p class="input-row__validation" id="err_first" role="alert">The First Name field is required.</p>
+    </div>
+
+    <!-- Optional dropdown left empty when profile has no salutation -->
+    <div class="field-row input-row" id="row_title">
+      <label for="titleSelect">Title</label>
+      <select id="titleSelect" name="title">
+        <option value="">Select Title...</option>
+        <option value="Mr.">Mr.</option>
+        <option value="Ms.">Ms.</option>
+        <option value="Mrs.">Mrs.</option>
+        <option value="Dr.">Dr.</option>
+      </select>
+    </div>
+
+    <!-- Prefilled & read-only matching profile Email -->
+    <div class="field-row input-row" id="row_email">
+      <label for="emailInput">Email Address *</label>
+      <input id="emailInput" type="email" name="email" autocomplete="email" value="shubham.phanse.engineer@gmail.com" readonly />
+    </div>
+
+    <!-- Composite Phone: Country Code + Phone Number -->
+    <div class="field-row input-row" id="row_phone">
+      <label>Phone Number *</label>
+      <div class="phone-composite">
+        <div class="cc-wrap">
+          <input id="country-codes-dropdownphoneNumber" type="text" name="phoneNumber" autocomplete="tel-country-code" placeholder="Country code" />
+        </div>
+        <div class="num-wrap">
+          <input id="phoneNumberMain" type="tel" name="phone" autocomplete="tel-national" aria-required="true" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Optional unanswerable custom question (or mismatch prefilled field when configured via query param) -->
+    <div class="field-row input-row" id="row_alt">
+      <label for="cityInput">Current City</label>
+      <input id="cityInput" type="text" value="" />
+    </div>
+
+    <div class="actions">
+      <button type="button" id="cancelBtn" class="btn btn-cancel">Cancel</button>
+      <button type="button" id="nextBtn" class="btn btn-next">Next</button>
+      <button type="button" id="submitBtn" class="btn btn-submit">Submit Application</button>
+    </div>
+  </form>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mismatch") === "1") {
+      document.getElementById("cityInput").value = "Delhi";
+    }
+    if (params.get("only_step") === "1") {
+      document.getElementById("submitBtn").style.display = "none";
+    }
+
+    // Define strict <oj-input-text> custom element simulating Oracle JET / framework component
+    class OjInputText extends HTMLElement {
+      constructor() {
+        super();
+        this._value = "";
+        this._hadTrustedKey = false;
+        this.attachShadow({ mode: "open" });
+        this.shadowRoot.innerHTML = `
+          <style>
+            input { width: 100%; padding: 8px; box-sizing: border-box; border: 1px solid #94a3b8; }
+          </style>
+          <input id="oj-inner" autocomplete="given-name" aria-required="true" aria-label="First Name *" aria-invalid="true" />
+        `;
+        this._inp = this.shadowRoot.getElementById("oj-inner");
+      }
+
+      get value() {
+        return this._value;
+      }
+
+      set value(v) {
+        this._value = String(v || "");
+        if (this._inp) this._inp.value = this._value;
+      }
+
+      connectedCallback() {
+        const inp = this._inp;
+        const err = document.getElementById("err_first");
+
+        inp.addEventListener("keydown", (e) => {
+          if (e.isTrusted && e.key && e.key !== "Tab") {
+            this._hadTrustedKey = true;
+          }
+        });
+
+        inp.addEventListener("input", (e) => {
+          if (!e.isTrusted || !this._hadTrustedKey) {
+            // Reject synthetic (Step 1) or untyped execCommand (Step 2)
+            this._value = "";
+            inp.setAttribute("aria-invalid", "true");
+            if (err) err.style.display = "block";
+          } else {
+            this._value = inp.value;
+            if (this._value.trim()) {
+              inp.setAttribute("aria-invalid", "false");
+              if (err) err.style.display = "none";
+            }
+          }
+        });
+
+        inp.addEventListener("blur", (e) => {
+          if (!this._hadTrustedKey || !this._value.trim()) {
+            // Clear visually on blur if framework state rejected the edit
+            this._value = "";
+            inp.value = "";
+            inp.setAttribute("aria-invalid", "true");
+            if (err) err.style.display = "block";
+          }
+        });
+      }
+    }
+    customElements.define("oj-input-text", OjInputText);
+
+    // Optional error mode simulation on Last Name
+    const lastInp = document.getElementById("lastNameInput");
+    const lastErr = document.getElementById("err_last");
+    if (params.get("force_last_error") === "1") {
+      lastErr.style.display = "block";
+      lastInp.setAttribute("aria-invalid", "true");
+      lastInp.addEventListener("blur", () => {
+        lastInp.setAttribute("aria-invalid", "true");
+        lastErr.style.display = "block";
+      });
+    }
+  </script>
+</body>
+</html>

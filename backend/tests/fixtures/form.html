@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Job Application Screening | Virtusa - Cloud Platform Engineer | hirist.com</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 16px; }
+    .q-block { margin-bottom: 14px; }
+    .radio-container-hirist input[type="radio"] { display: none; }
+    .radio-container-hirist label { display: inline-block; padding: 2px 6px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div>You are Applying to: Virtusa - Cloud Platform Engineer</div>
+  <div>5-8 Yrs • Mumbai</div>
+  <p>Before you submit your application, the recruiter wants to know you more.</p>
+
+  <div class="q-block">
+    <p>1. What is your current CTC in Lacs per annum?*</p>
+    <textarea id="q_ctc_curr" placeholder="Write your answer here" maxlength="100"></textarea>
+    <span>100 characters left</span>
+  </div>
+
+  <div class="q-block">
+    <p>2. What is your expected CTC in Lacs per annum?*</p>
+    <textarea id="q_ctc_exp" placeholder="Write your answer here" maxlength="100"></textarea>
+    <span>100 characters left</span>
+  </div>
+
+  <div class="single-answer-question-container q-block" id="notice_group_wrap">
+    <div class="question-text">3. What is your notice period?*</div>
+    <div class="answer-options">
+      <div class="radio-container-hirist radio-container">
+        <input type="radio" id="np-1" name="np_group" value="Immediate" />
+        <label for="np-1">Immediate</label>
+      </div>
+      <div class="radio-container-hirist radio-container">
+        <input type="radio" id="np-2" name="np_group" value="15 Days or less" />
+        <label for="np-2">15 Days or less</label>
+      </div>
+      <div class="radio-container-hirist radio-container">
+        <input type="radio" id="np-3" name="np_group" value="1 Months" />
+        <label for="np-3">1 Months</label>
+      </div>
+      <div class="radio-container-hirist radio-container">
+        <input type="radio" id="np-4" name="np_group" value="2 Months" />
+        <label for="np-4">2 Months</label>
+      </div>
+      <div class="radio-container-hirist radio-container">
+        <input type="radio" id="np-5" name="np_group" value="3 Months" />
+        <label for="np-5">3 Months</label>
+      </div>
+      <div class="radio-container-hirist radio-container">
+        <input type="radio" id="np-6" name="np_group" value="Serving Notice Period" />
+        <label for="np-6">Serving Notice Period</label>
+      </div>
+    </div>
+  </div>
+
+  <div class="q-block">
+    <p>4. How many years of experience do you have in Kubernetes?*</p>
+    <input id="q_k8s" type="number" min="0" max="20" step="1" />
+  </div>
+
+  <div class="q-block">
+    <p>5. What is your overall experience?*</p>
+    <textarea id="q_overall" placeholder="Write your answer here" maxlength="250"></textarea>
+    <span>250 characters left</span>
+  </div>
+
+  <div class="q-block">
+    <p>6. Preferred Work Mode</p>
+    <select id="q_mode">
+      <option value="">Select</option>
+      <option value="Hybrid">Hybrid</option>
+      <option value="Remote">Remote</option>
+    </select>
+  </div>
+
+  <div class="q-block">
+    <label><input id="q_consent" type="checkbox" name="consent" value="Yes" /> I agree to the candidate privacy policy</label>
+  </div>
+
+  <div id="shadowHost"></div>
+
+  <div style="margin-top: 20px; display: flex; gap: 8px;">
+    <button type="button" onclick="window.__blockedClicked = 'Sign in'">Sign in</button>
+    <button type="button" onclick="window.__blockedClicked = 'Back'">Back</button>
+    <button type="button" onclick="window.__blockedClicked = 'Close'">Close</button>
+    <button type="button" onclick="window.__blockedClicked = 'Cancel'">Cancel</button>
+    <button type="button" onclick="window.__navClicked = 'Next'">Next</button>
+    <button type="submit" id="submitBtn" onclick="window.__submitClicked = true; return false;">Submit Application</button>
+  </div>
+
+  <script>
+    window.__blockedClicked = null;
+    window.__navClicked = null;
+    window.__submitClicked = false;
+
+    const host = document.getElementById('shadowHost');
+    const sr = host.attachShadow({ mode: 'open' });
+    sr.innerHTML = `
+      <div class="shadow-field">
+        <label for="shadow_aws">How many years of AWS experience?</label>
+        <input id="shadow_aws" type="number" min="0" max="15" step="1" />
+      </div>
+    `;
+  </script>
+</body>
+</html>

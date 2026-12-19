@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Cloud Platform Engineer - DemoCorp | naukri.com</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 16px; }
+    .drawer-overlay {
+      display: none;
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: 420px;
+      height: 100vh;
+      background: #ffffff;
+      border-left: 2px solid #cbd5e1;
+      z-index: 1200;
+      padding: 16px;
+      box-sizing: border-box;
+      overflow-y: auto;
+    }
+    .bot-bubble { background: #f1f5f9; padding: 10px; border-radius: 8px; margin-bottom: 10px; font-weight: bold; }
+    .opt-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      margin-bottom: 6px;
+      cursor: pointer;
+    }
+    .opt-row input { display: none; }
+    .mcc__checkbox { display: none; }
+    .mcc__label {
+      display: block;
+      padding: 8px 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      margin-bottom: 6px;
+      cursor: pointer;
+    }
+    .mcc__checkbox:checked + .mcc__label {
+      border-color: #2563eb;
+      background: #eff6ff;
+      font-weight: bold;
+    }
+    .send.disabled .sendMsg {
+      background: #93c5fd;
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .sendMsg {
+      width: 100%;
+      padding: 10px;
+      margin-top: 12px;
+      border-radius: 6px;
+      background: #2563eb;
+      color: #fff;
+      font-weight: bold;
+      text-align: center;
+      cursor: pointer;
+      box-sizing: border-box;
+    }
+    .sq-box { width: 16px; height: 16px; border: 2px solid #64748b; display: inline-block; flex-shrink: 0; }
+    .opt-row.checked .sq-box { background: #2563eb; border-color: #2563eb; }
+    .rd-circle { width: 16px; height: 16px; border: 2px solid #64748b; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .opt-row.selected .rd-circle { background: #2563eb; border-color: #2563eb; }
+    .save-btn {
+      width: 100%;
+      padding: 10px;
+      margin-top: 12px;
+      border: none;
+      border-radius: 6px;
+      background: #93c5fd;
+      color: #fff;
+      font-weight: bold;
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .save-btn.ready {
+      background: #2563eb;
+      opacity: 1;
+      cursor: pointer;
+    }
+    .err-msg { color: #dc2626; font-size: 12px; margin-top: 6px; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div id="bgJobPage">
+    <h1>Cloud Platform Engineer - DemoCorp</h1>
+    <button id="apply-button" type="button">Apply</button>
+    <div id="bgDummyFields"></div>
+  </div>
+
+  <div id="chatDrawer" class="drawer-overlay">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <strong>Recruiter Assistant</strong>
+      <button id="drawerClose" type="button">Close</button>
+    </div>
+    <div id="chatTurnArea"></div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get("mode") || "normal";
+    const cityVariant = params.get("cities") || "match";
+
+    // Render 40 dummy background fields behind the drawer
+    const bg = document.getElementById("bgDummyFields");
+    for (let i = 1; i <= 40; i++) {
+      const wrap = document.createElement("div");
+      wrap.innerHTML = `<label>Background Filter ${i}</label><input type="text" name="bg_${i}" />`;
+      bg.appendChild(wrap);
+    }
+
+    const drawer = document.getElementById("chatDrawer");
+    const area = document.getElementById("chatTurnArea");
+    const applyBtn = document.getElementById("apply-button");
+    document.getElementById("drawerClose").addEventListener("click", () => {
+      drawer.style.display = "none";
+    });
+
+    let turn = 0;
+    let errShownOnce = false;
+
+    function renderTurn() {
+      turn++;
+      area.innerHTML = "";
+
+      if (turn === 1) {
+        const cities = cityVariant === "nomatch"
+          ? ["Bengaluru", "Thiruvananthapuram, Kerala", "Chennai", "Gurgaon"]
+          : ["Bengaluru", "Thiruvananthapuram, Kerala", "Pune, Maharashtra", "Gurgaon"];
+        const q = document.createElement("div");
+        q.className = "bot-bubble";
+        q.innerText = "Please select the city you are currently residing or willing to relocate to";
+        area.appendChild(q);
+
+        const list = document.createElement("div");
+        list.className = "multicheckboxes-container";
+        const saveWrap = document.createElement("div");
+        saveWrap.className = "send disabled";
+        const save = document.createElement("div");
+        save.className = "sendMsg";
+        save.setAttribute("tabindex", "0");
+        save.innerText = "Save";
+        saveWrap.appendChild(save);
+
+        cities.forEach((city) => {
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.id = city;
+          cb.name = city;
+          cb.value = city;
+          cb.className = "mcc__checkbox";
+          const lbl = document.createElement("label");
+          lbl.htmlFor = city;
+          lbl.className = "mcc__label";
+          lbl.innerText = city;
+          cb.addEventListener("change", () => {
+            if (mode !== "disabled_save") {
+              const anyChecked = Array.from(list.querySelectorAll("input")).some((i) => i.checked);
+              saveWrap.classList.toggle("disabled", !anyChecked);
+            }
+          });
+          list.appendChild(cb);
+          list.appendChild(lbl);
+        });
+        area.appendChild(list);
+
+        if (mode === "stuck") {
+          save.addEventListener("click", () => {
+            // Deliberately do nothing to test stuck detection
+          });
+        } else {
+          save.addEventListener("click", () => {
+            if (!saveWrap.classList.contains("disabled")) renderTurn();
+          });
+        }
+        area.appendChild(saveWrap);
+        return;
+      }
+
+      if (turn === 2) {
+        const q = document.createElement("div");
+        q.className = "bot-bubble";
+        q.innerText = "What is your notice period?";
+        area.appendChild(q);
+
+        const list = document.createElement("div");
+        const save = document.createElement("button");
+        save.type = "button";
+        save.className = "save-btn";
+        save.innerText = "Save";
+        save.disabled = true;
+
+        ["Immediate", "15 days", "30 days", "60 days"].forEach((opt, idx) => {
+          const row = document.createElement("div");
+          row.className = "opt-row";
+          row.setAttribute("role", "radio");
+          row.setAttribute("aria-checked", "false");
+          row.innerHTML = `<span class="rd-circle"></span><span>${opt}</span>`;
+          row.addEventListener("click", () => {
+            list.querySelectorAll(".opt-row").forEach((r) => {
+              r.classList.remove("selected");
+              r.setAttribute("aria-checked", "false");
+            });
+            row.classList.add("selected");
+            row.setAttribute("aria-checked", "true");
+            save.disabled = false;
+            save.classList.add("ready");
+          });
+          list.appendChild(row);
+        });
+        area.appendChild(list);
+        save.addEventListener("click", () => {
+          if (!save.disabled) renderTurn();
+        });
+        area.appendChild(save);
+        return;
+      }
+
+      if (turn === 3) {
+        const q = document.createElement("div");
+        q.className = "bot-bubble";
+        q.innerText = "How many years of experience do you have in Kubernetes?";
+        area.appendChild(q);
+
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.placeholder = "Enter years (whole number)";
+        inp.style.cssText = "width:100%; padding:8px; box-sizing:border-box;";
+        area.appendChild(inp);
+
+        const save = document.createElement("button");
+        save.type = "button";
+        save.className = "save-btn";
+        save.innerText = "Save";
+        save.disabled = true;
+
+        inp.addEventListener("input", () => {
+          const ok = inp.value.trim().length > 0;
+          save.disabled = !ok;
+          save.classList.toggle("ready", ok);
+        });
+        save.addEventListener("click", () => {
+          if (mode === "validation_err" && !errShownOnce) {
+            errShownOnce = true;
+            const err = document.createElement("div");
+            err.className = "err-msg";
+            err.innerText = "Please confirm experience as a whole integer";
+            area.appendChild(err);
+            return;
+          }
+          if (!save.disabled) renderTurn();
+        });
+        area.appendChild(save);
+        return;
+      }
+
+      if (turn === 4) {
+        const q = document.createElement("div");
+        q.className = "bot-bubble";
+        q.innerText = "Describe your CI/CD pipeline experience (maximum 300 characters)";
+        area.appendChild(q);
+
+        const ta = document.createElement("textarea");
+        ta.maxLength = 300;
+        ta.placeholder = "Write your answer here";
+        ta.style.cssText = "width:100%; height:80px; padding:8px; box-sizing:border-box;";
+        area.appendChild(ta);
+
+        const send = document.createElement("button");
+        send.type = "button";
+        send.className = "save-btn";
+        send.innerText = "Send";
+        send.disabled = true;
+
+        ta.addEventListener("input", () => {
+          const ok = ta.value.trim().length > 0;
+          send.disabled = !ok;
+          send.classList.toggle("ready", ok);
+        });
+        send.addEventListener("click", () => {
+          if (!send.disabled) renderTurn();
+        });
+        area.appendChild(send);
+        return;
+      }
+
+      // Turn 5: Final success message
+      area.innerHTML = `<div class="bot-bubble" style="background:#dcfce7; color:#166534;">Applied to Cloud Platform Engineer at DemoCorp!</div>`;
+    }
+
+    applyBtn.addEventListener("click", () => {
+      setTimeout(() => {
+        drawer.style.display = "block";
+        turn = 0;
+        renderTurn();
+      }, 150);
+    });
+  </script>
+</body>
+</html>

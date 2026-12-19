@@ -1,0 +1,2264 @@
+--- a/backend/engine/models.py
++++ b/backend/engine/models.py
+@@ -64,3 +64,33 @@
+     expected_answer_type: str = "text"
+     verification_status: str = "verified"
+     applied_format: str = ""
++    evidence: List[str] = field(default_factory=list)
++
++
++@dataclass
++class FieldAction:
++    run_id: str
++    page_url: str
++    field_id: str
++    detected_label: str
++    semantic_type: str
++    control_type: str
++    locator_info: Dict[str, Any] = field(default_factory=dict)
++    value: str = ""
++    answer_source: str = ""
++    evidence: List[str] = field(default_factory=list)
++    confidence: float = 0.0
++    status: str = "READY"  # READY, REVIEW_REQUIRED, PREFILLED, SKIPPED
++    verification_required: bool = True
++    review_reason: str = ""
++
++
++@dataclass
++class ActionExecutionResult:
++    field_id: str
++    attempted: bool = False
++    filled: bool = False
++    verified: bool = False
++    actual_value: str = ""
++    status: str = "PENDING"  # VERIFIED, FAILED, REVIEW_REQUIRED, SKIPPED
++    reason: str = ""
+--- a/backend/engine/question_matcher.py
++++ b/backend/engine/question_matcher.py
+@@ -9,10 +9,11 @@
+ import re
+ from typing import Any
+ 
+-from db import is_sensitive_statutory_field
++from db import get_candidate_preference, get_skill_evidence, is_sensitive_statutory_field
++from engine.experience_engine import ExperienceResolutionEngine
+ from .answer_formatter import FormattedAnswer, format_fact_for_field
+ from .models import NormalizedQuestion
+-from .question_analyzer import extract_skill_from_question
++from .question_analyzer import classify_semantic_intent, extract_skill_from_question
+ 
+ 
+ OPAQUE_ID_RE = re.compile(r"^(?:ca|q|field|input|ctrl|auto)[_-]?\d+$|^[a-f0-9-]{16,}$", re.IGNORECASE)
+@@ -183,10 +184,13 @@
+             "expected ctc",
+             "what is your expected ctc",
+             "expected salary",
++            "salary expectations",
++            "what are your salary expectations",
+             "desired ctc",
+             "desired salary",
+             "expected compensation",
+             "expected annual ctc",
++            "expected annual compensation",
+             "expected ctc in lacs per annum",
+             "expected monthly salary",
+             "expected annual salary in inr",
+@@ -195,8 +199,10 @@
+             "expected ctc",
+             "expected gross salary",
+             "minimum expected gross salary",
++            "salary expectations",
+             "expected salary",
+             "expected compensation",
++            "expected annual compensation",
+             "desired ctc",
+             "desired salary",
+             "target ctc",
+@@ -223,14 +229,19 @@
+             "notice period",
+             "notice availability",
+             "availability for joining",
++            "joining availability",
++            "current joining availability",
+             "immediate joiner",
+             "available immediately",
++            "available to join immediately",
+             "how soon can you join",
+             "earliest joining",
+             "serving notice",
+             "join immediately",
+-        ],
+-        "keywords": {"notice", "period", "immediate", "joiner", "join", "joining", "earliest", "availability", "serving"},
++            "days to join",
++        ],
++        "keywords": {"notice", "period", "immediate", "immediately", "joiner", "join", "joining", "earliest", "availability", "serving", "days"},
++        "required_and_groups": [("notice", "period"), ("joining", "availability"), ("available", "join"), ("immediate", "joiner"), ("days", "join"), ("soon", "join")],
+         "negative_keywords": {"last working day", "lwd", "relieving date"},
+     },
+     "preferred_locations": {
+@@ -281,6 +292,8 @@
+             "overall experience in years",
+             "how many years of overall experience",
+             "total years of experience",
++            "how many years have you worked professionally",
++            "please mention your overall work experience",
+         ],
+         "positive_phrases": [
+             "total experience",
+@@ -289,9 +302,37 @@
+             "years of overall experience",
+             "years of total experience",
+             "total years of experience",
+-        ],
+-        "keywords": {"total", "overall", "work", "relevant", "experience", "years", "yrs"},
+-        "negative_keywords": {"kubernetes", "terraform", "aws", "azure", "gcp", "docker", "linux", "python", "ansible", "jenkins", "ai"},
++            "worked professionally",
++            "overall experience",
++        ],
++        "keywords": {"total", "overall", "work", "professional", "professionally", "worked", "experience", "years", "yrs"},
++        "required_and_groups": [("total", "experience"), ("overall", "experience"), ("professional", "experience"), ("work", "experience"), ("worked", "professionally"), ("years", "worked")],
++        "negative_keywords": {"relevant", "applicable", "related", "kubernetes", "terraform", "aws", "azure", "gcp", "docker", "linux", "python", "ansible", "jenkins", "ai"},
++    },
++    "skills_summary": {
++        "canonical_question": "What are your key technical skills?",
++        "expected_answer_type": "text",
++        "aliases": [
++            "key skills",
++            "technical skills",
++            "mention your core technical competencies",
++            "list technologies you have hands on experience with",
++            "core technical competencies",
++            "technical expertise",
++        ],
++        "positive_phrases": [
++            "key skills",
++            "technical skills",
++            "core technical competencies",
++            "core competencies",
++            "technical competencies",
++            "technical expertise",
++            "technologies you have",
++            "hands on experience with",
++        ],
++        "keywords": {"skills", "technical", "technologies", "competencies", "expertise", "key", "core", "hands"},
++        "required_and_groups": [("key", "skills"), ("technical", "skills"), ("core", "competencies"), ("technical", "competencies"), ("technical", "expertise"), ("technologies", "experience")],
++        "negative_keywords": {"how many years", "years of", "duration", "ctc", "salary", "notice"},
+     },
+     "first_name": {
+         "canonical_question": "What is your first name?",
+@@ -519,6 +560,7 @@
+     confidence: float = 0.0
+     reason: str = ""
+     candidates: list[dict[str, Any]] = field(default_factory=list)
++    evidence: list[str] = field(default_factory=list)
+ 
+ 
+ def _norm(text: str) -> str:
+@@ -610,7 +652,7 @@
+     # Generic CTC/salary prompt with neither current/last nor expected/desired/target.
+     if ("ctc" in tokens or "salary" in tokens or "compensation" in tokens or "package" in tokens) and not (
+         set(tokens)
+-        & {"current", "last", "drawn", "present", "previous", "expected", "desired", "target", "asking", "hike"}
++        & {"current", "last", "drawn", "present", "previous", "expected", "expectations", "expecting", "desired", "target", "asking", "hike"}
+     ):
+         return "Ambiguous salary prompt (unclear whether current or expected CTC)"
+ 
+@@ -713,12 +755,12 @@
+         topic = re.sub(r"[^a-z0-9.+#/\-\s]", "", m.group(1)).strip()
+         # Strip leading filler adjectives only when not domain qualifiers
+         topic = re.sub(r"^(?:relevant|hands[\s\-]?on|practical|prior)\s+", "", topic).strip()
+-        if topic and topic not in {"overall", "total", "relevant", "work", "professional", "industry", "it"}:
++        if topic and topic not in {"overall", "total", "relevant", "work", "professional", "industry", "it", "production", "lab", "theoretical", "development", "testing"}:
+             return topic
+ 
+     skill = extract_skill_from_question(prompt)
+     if skill:
+-        if skill.lower() in {"overall", "total", "relevant", "work", "professional", "industry", "it", "experience"}:
++        if skill.lower() in {"overall", "total", "relevant", "work", "professional", "industry", "it", "experience", "production", "lab", "theoretical", "development", "testing"}:
+             return None
+         return skill
+     return None
+@@ -765,6 +807,32 @@
+                 return False
+ 
+     return True
++
++
++def _format_dynamic_skills_answer(raw_skills: str, question: NormalizedQuestion) -> str:
++    """Prioritize candidate's verified skills by overlap with job description and respect max_chars."""
++    parts = [p.strip() for p in re.split(r"[,;\n]+", raw_skills or "") if p.strip()]
++    if not parts:
++        return ""
++    jd_low = (question.job_description or "").lower()
++    if jd_low:
++        matched = [p for p in parts if p.lower() in jd_low or any(w in jd_low for w in re.split(r"[\s/()]+", p.lower()) if len(w) >= 3)]
++        rest = [p for p in parts if p not in matched]
++        ordered = matched + rest
++    else:
++        ordered = parts
++    max_chars = int((question.constraints or {}).get("max_chars") or 0)
++    out = ", ".join(ordered)
++    if max_chars > 0 and len(out) > max_chars:
++        acc: list[str] = []
++        for item in ordered:
++            cand = ", ".join(acc + [item])
++            if len(cand) <= max_chars:
++                acc.append(item)
++            else:
++                break
++        out = ", ".join(acc) if acc else out[:max_chars]
++    return out
+ 
+ 
+ def hybrid_match(
+@@ -808,6 +876,39 @@
+         )
+ 
+     specific_skill = _check_skill_question_specificity(prompt)
++
++    # Guard 0b: Relevant experience (role/position-specific) must NOT silently equate to total_experience_years
++    if (
++        not specific_skill
++        and re.search(r"\b(?:relevant|applicable|related)\b.*\bexperience\b|\bexperience\b.*\b(?:relevant|applicable|related)\b", prompt_lower)
++        and not re.search(r"\b(?:total|overall)\b", prompt_lower)
++    ):
++        rel_val, rel_unit, rel_type, rel_ver, rel_conf = _fact_lookup("relevant_experience_years", facts_by_key, profile)
++        if rel_conf:
++            return MatchResult(matched=False, status="conflict", canonical_fact_key="relevant_experience_years", confidence=0.0, reason="Relevant experience fact flagged as conflicting")
++        if rel_val and rel_ver:
++            fmt = format_fact_for_field("relevant_experience_years", rel_val, question, unit=rel_unit, data_type=rel_type, reference_date=reference_date)
++            if fmt.valid:
++                return MatchResult(
++                    matched=True,
++                    status="matched",
++                    canonical_fact_key="relevant_experience_years",
++                    canonical_question="How many years of relevant experience do you have?",
++                    answer=fmt.value,
++                    expected_answer_type=fmt.expected_answer_type,
++                    applied_format=fmt.applied_format,
++                    match_stage="exact",
++                    source="sqlite_fact_exact",
++                    confidence=0.95,
++                    reason="Matched verified relevant_experience_years fact",
++                    evidence=["fact:relevant_experience_years"],
++                )
++        return MatchResult(
++            matched=False,
++            status="unverified_skill",
++            confidence=0.25,
++            reason="Role-specific relevant experience requires verified evidence; refusing to assume total experience",
++        )
+ 
+     # Guard 1: Bare open-ended textarea "What is your overall experience?" without explicit years unit
+     # preserves AI narrative responses (such as Virtusa Q10) rather than forcing numeric "5".
+@@ -910,6 +1011,22 @@
+             if fconf:
+                 return MatchResult(matched=False, status="conflict", canonical_fact_key=fk, confidence=0.0, reason="Candidate fact flagged as conflicting")
+             if fval and fver:
++                if fk == "skills_summary":
++                    dyn_skills = _format_dynamic_skills_answer(fval, question)
++                    return MatchResult(
++                        matched=True,
++                        status="matched",
++                        canonical_fact_key=fk,
++                        canonical_question=CANONICAL_CONCEPTS.get(fk, {}).get("canonical_question", ""),
++                        answer=dyn_skills or fval,
++                        expected_answer_type="text",
++                        applied_format="dynamic_jd_skills",
++                        match_stage="exact",
++                        source="sqlite_fact_exact",
++                        confidence=0.98,
++                        reason="Dynamic JD-prioritized skills from verified skills_summary",
++                        evidence=[f"fact:{fk}"],
++                    )
+                 fmt = format_fact_for_field(fk, fval, question, unit=funit, data_type=ftype, reference_date=reference_date)
+                 if not fmt.valid:
+                     return MatchResult(
+@@ -935,15 +1052,114 @@
+                     reason=f"Exact canonical alias match -> {fk}",
+                 )
+ 
++    # Stage 1.5: Explicit Candidate Preferences (never inferred from employment history or notice period)
++    pref_triggers = [
++        ("virtual_interview_availability", ("virtual interview", "video interview", "evening hours of ist")),
++        ("evening_interview_availability", ("evening interview", "evening hours")),
++        ("background_verification_consent", ("background verification", "background check", "bgv")),
++        ("night_shift_willingness", ("night shift", "5 30 pm to 2 30 am")),
++        ("weekend_availability", ("weekend", "saturday", "sunday")),
++        ("data_processing_consent", ("data processing", "privacy policy", "consent to process")),
++    ]
++    for pref_key, cues in pref_triggers:
++        if any(c in prompt_lower for c in cues):
++            pref = get_candidate_preference(pref_key)
++            if pref and int(pref.get("confirmed") or 0) == 1 and str(pref.get("pref_value") or "").strip():
++                fmt = format_fact_for_field(pref_key, str(pref["pref_value"]), question, data_type="boolean", reference_date=reference_date)
++                if fmt.valid:
++                    return MatchResult(
++                        matched=True,
++                        status="matched",
++                        canonical_fact_key=pref_key,
++                        canonical_question=prompt,
++                        answer=fmt.value,
++                        expected_answer_type=fmt.expected_answer_type,
++                        applied_format=fmt.applied_format,
++                        match_stage="exact",
++                        source="candidate_preference",
++                        confidence=0.96,
++                        reason=f"Confirmed candidate preference '{pref_key}'",
++                    )
++            if pref_key != "data_processing_consent" and question.field_type != "checkbox":
++                # Allow user_approved verified qa_bank entries (e.g. from Snapshot & Save) to answer non-checkbox preferences
++                if any(r.get("answer_source") == "user_approved" and r.get("verification_status") == "verified" for r in qa_rows):
++                    break
++            return MatchResult(
++                matched=False,
++                status="low_confidence",
++                canonical_fact_key=pref_key,
++                confidence=0.0,
++                reason=f"Candidate preference/consent '{pref_key}' requires explicit confirmation",
++            )
++
+     # ------------------------------------------------------------------
+-    # STAGE 2 & 3: SKILL GATE + KEYWORD/BM25 + CONCEPT & SEMANTIC SCORING
++    # STAGE 2 & 3: SKILL GATE (EVIDENCE-BASED ONLY) + KEYWORD/BM25 + SEMANTIC
+     # ------------------------------------------------------------------
+     if specific_skill:
+-        # Check verified QA entries specifically mentioning the same skill first (BM25 + cosine)
++        # 1. Delegate to ExperienceResolutionEngine (never derive duration from total_experience_years or skills_summary!)
++        exp_res = ExperienceResolutionEngine.resolve(
++            prompt,
++            technology=specific_skill,
++            semantic_category=classify_semantic_intent(question),
++            field_type=question.field_type,
++            facts_by_key=facts_by_key,
++            profile=profile,
++        )
++        if exp_res.resolved:
++            opts_low = {o.strip().lower() for o in (question.available_options or []) if o.strip()}
++            is_bool_opts = bool(opts_low) and opts_low <= {"yes", "no"}
++            is_dur = (
++                not is_bool_opts
++                and exp_res.years is not None
++                and (
++                    re.search(r"\b(?:how\s+many\s+years|years?\s+of|in\s+years|\(years|months?\s+of)\b", prompt_lower)
++                    or question.field_type == "number"
++                )
++            )
++            if is_dur and exp_res.answer_value not in ("Yes", "No"):
++                fmt = format_fact_for_field("skill_duration", exp_res.answer_value, question, unit="years", data_type="number", reference_date=reference_date)
++                canonical_q = f"How many years of {specific_skill} experience do you have?"
++            else:
++                bool_ans = "Yes" if (exp_res.answer_value == "Yes" or (exp_res.years or 0) > 0) else "No"
++                fmt = format_fact_for_field("skill_affirmation", bool_ans, question, data_type="boolean", reference_date=reference_date)
++                canonical_q = prompt
++            if fmt.valid:
++                return MatchResult(
++                    matched=True,
++                    status="matched",
++                    canonical_fact_key=(exp_res.evidence_ids[0] if exp_res.evidence_ids else f"ev_skill_{specific_skill}"),
++                    canonical_question=canonical_q,
++                    answer=fmt.value,
++                    expected_answer_type=fmt.expected_answer_type,
++                    applied_format=fmt.applied_format,
++                    match_stage="exact",
++                    source=exp_res.source,
++                    confidence=0.95,
++                    reason=exp_res.reason,
++                )
++            return MatchResult(
++                matched=False,
++                status="incompatible_format",
++                canonical_fact_key=(exp_res.evidence_ids[0] if exp_res.evidence_ids else f"ev_skill_{specific_skill}"),
++                confidence=0.0,
++                reason=fmt.rejection_reason or "No compatible option for experience value; route to REVIEW",
++            )
++        elif exp_res.requires_manual_review:
++            return MatchResult(
++                matched=False,
++                status="unverified_skill",
++                canonical_fact_key=(exp_res.evidence_ids[0] if exp_res.evidence_ids else ""),
++                confidence=0.25,
++                reason=exp_res.reason,
++            )
++
++        # 2. Check verified QA entries specifically mentioning the same skill (only if not backed by global fallback)
+         best_skill_qa: tuple[float, dict[str, Any]] | None = None
+         norm_spec = _norm(specific_skill)
+         for row in qa_rows:
+             if not _is_qa_row_compatible(row, prompt, question):
++                continue
++            if str(row.get("canonical_fact_key") or "") == "default_tool_experience_years":
+                 continue
+             q_str = str(row.get("original_question") or row.get("canonical_question") or "")
+             if norm_spec not in _norm(q_str):
+@@ -972,48 +1188,12 @@
+                 reason=f"Verified QA entry matched specific skill '{specific_skill}'",
+             )
+ 
+-        # Check verified skills_summary ONLY when the specific skill/phrase itself is verified
+-        if _is_skill_verified(specific_skill, facts_by_key, profile):
+-            if re.search(r"\b(?:how\s+many\s+years|years?\s+of|in\s+years|\(years)\b", prompt_lower) or question.field_type == "number":
+-                fval, funit, ftype, fver, fconf = _fact_lookup("default_tool_experience_years", facts_by_key, profile)
+-                if fval and fver and not fconf:
+-                    fmt = format_fact_for_field("default_tool_experience_years", fval, question, unit=funit or "years", data_type=ftype, reference_date=reference_date)
+-                    if fmt.valid:
+-                        return MatchResult(
+-                            matched=True,
+-                            status="matched",
+-                            canonical_fact_key="default_tool_experience_years",
+-                            canonical_question=f"How many years of {specific_skill} experience do you have?",
+-                            answer=fmt.value,
+-                            expected_answer_type=fmt.expected_answer_type,
+-                            applied_format=fmt.applied_format,
+-                            match_stage="keyword_bm25",
+-                            source="verified_skill_fact",
+-                            confidence=0.90,
+-                            reason=f"Verified skill '{specific_skill}' in candidate skills_summary",
+-                        )
+-            elif re.search(r"\b(?:do\s+you\s+have|are\s+you\s+experienced|have\s+you\s+worked)\b", prompt_lower):
+-                fmt = format_fact_for_field("skill_affirmation", "Yes", question, data_type="boolean", reference_date=reference_date)
+-                if fmt.valid:
+-                    return MatchResult(
+-                        matched=True,
+-                        status="matched",
+-                        canonical_fact_key="skills_summary",
+-                        canonical_question=f"Do you have experience in {specific_skill}?",
+-                        answer=fmt.value,
+-                        expected_answer_type=fmt.expected_answer_type,
+-                        applied_format=fmt.applied_format,
+-                        match_stage="keyword_bm25",
+-                        source="verified_skill_fact",
+-                        confidence=0.88,
+-                        reason=f"Verified skill '{specific_skill}' in candidate skills_summary",
+-                    )
+-        # Unverified skill (e.g., Quantum Computing, SAP ABAP, Azure migration if unverified) -> MUST NOT map to total_experience_years!
++        # No verified duration/evidence -> UNRESOLVED (never derive 5 years from skills_summary or total_experience_years!)
+         return MatchResult(
+             matched=False,
+             status="unverified_skill",
+-            confidence=0.30,
+-            reason=f"Specific skill '{specific_skill}' has no verified fact or exact QA match; refusing fallback to overall experience",
++            confidence=0.20,
++            reason=f"Specific skill '{specific_skill}' lacks verified duration/evidence; refusing global experience fallback",
+         )
+ 
+     # Candidate scoring across canonical concepts + verified QA bank rows
+@@ -1051,6 +1231,10 @@
+ 
+         concept_kws = set(meta.get("keywords", set())) | db_kw_by_key.get(fk, set())
+         best_phrase_hit = any(ph in prompt_norm for ph in meta.get("positive_phrases", []))
++        and_groups = meta.get("required_and_groups", [])
++        if and_groups and not best_phrase_hit:
++            if not any(all(tok in prompt_token_set for tok in grp) for grp in and_groups):
++                continue
+ 
+         alias_scores = [_cosine_similarity(prompt_norm, _norm(al)) for al in meta.get("aliases", [])]
+         max_cos = max(alias_scores) if alias_scores else 0.0
+@@ -1172,6 +1356,23 @@
+         if fconf:
+             return MatchResult(matched=False, status="conflict", canonical_fact_key=fk, confidence=0.0, reason="Candidate fact flagged as conflicting")
+         if fval and fver:
++            if fk == "skills_summary":
++                dyn_skills = _format_dynamic_skills_answer(fval, question)
++                return MatchResult(
++                    matched=True,
++                    status="matched",
++                    canonical_fact_key=fk,
++                    canonical_question=top["canonical_question"],
++                    answer=dyn_skills or fval,
++                    expected_answer_type="text",
++                    applied_format="dynamic_jd_skills",
++                    match_stage=top["stage"],
++                    source="sqlite_fact_hybrid",
++                    confidence=top["score"],
++                    reason="Dynamic JD-prioritized skills from verified skills_summary",
++                    candidates=ranked[:3],
++                    evidence=[f"fact:{fk}"],
++                )
+             fmt = format_fact_for_field(fk, fval, question, unit=funit, data_type=ftype, reference_date=reference_date)
+             if not fmt.valid:
+                 return MatchResult(
+@@ -1195,6 +1396,7 @@
+                 confidence=top["score"],
+                 reason=f"Hybrid match ({top['stage']}) -> {fk}",
+                 candidates=ranked[:3],
++                evidence=[f"fact:{fk}"],
+             )
+ 
+     # Pure verified QA bank winner without canonical_fact_key
+@@ -1212,4 +1414,5 @@
+         confidence=top["score"],
+         reason=f"Hybrid QA match ({top['stage']})",
+         candidates=ranked[:3],
++        evidence=[f"qa_bank:{row.get('id', '')}"],
+     )
+--- a/backend/engine/answer_formatter.py
++++ b/backend/engine/answer_formatter.py
+@@ -539,7 +539,7 @@
+             return FormattedAnswer(matched, "option", "notice_serving_option", True, source_fact_key=fact_key)
+         return FormattedAnswer(val, "boolean", "notice_serving_boolean", True, source_fact_key=fact_key)
+ 
+-    if re.search(r"\b(?:immediate\s+joiner|available\s+immediately|can\s+you\s+join\s+immediately)\b", lower):
++    if re.search(r"\b(?:immediate\s+joiner|available\s+immediately|join\s+immediately)\b", lower):
+         if options:
+             cands = ["Yes", "Immediate", "0 days"] if is_immediate else ["No", f"{notice_days} days"]
+             matched = match_option_from_candidates(cands, options)
+@@ -585,15 +585,21 @@
+         months = int(round(yrs * 12))
+         return FormattedAnswer(str(months), "integer", "experience_months_integer", True, source_fact_key=fact_key)
+ 
+-    if options and field_type in ("radio", "select", "custom_dropdown", "checkbox"):
++    if options and field_type in ("radio", "select", "searchable_select", "custom_dropdown", "combobox", "checkbox"):
+         cands = [yrs_str, f"{yrs_str} years", f"{yrs_str} yrs", f"{yrs_str}+ years"]
+         matched = match_option_from_candidates(cands, options) or _match_numeric_range_option(yrs, options)
+         if not matched:
+             return FormattedAnswer("", "option", "experience_option_missing", False, "No matching experience option", fact_key)
+         return FormattedAnswer(matched, "option", "experience_option_match", True, source_fact_key=fact_key)
+ 
+-    if field_type == "number" or NUMERIC_ONLY_RE.search(prompt) or "in years" in lower or "(years" in lower or "how many years" in lower:
++    if field_type == "number" or NUMERIC_ONLY_RE.search(prompt):
+         return FormattedAnswer(yrs_str, "decimal" if "." in yrs_str else "integer", "experience_years_numeric", True, source_fact_key=fact_key)
++
++    placeholder = str(_q_field(question, "placeholder", "") or "").lower()
++    if "years of experience" in placeholder:
++        return FormattedAnswer(f"{yrs_str} years of experience", "text", "experience_years_phrase", True, source_fact_key=fact_key)
++    if field_type in ("text", "textarea"):
++        return FormattedAnswer(f"{yrs_str} years", "text", "experience_years_label", True, source_fact_key=fact_key)
+ 
+     return FormattedAnswer(yrs_str, "integer", "experience_years_text", True, source_fact_key=fact_key)
+ 
+--- a/backend/engine/answer_engine.py
++++ b/backend/engine/answer_engine.py
+@@ -1,7 +1,7 @@
+ import json
+ import re
+ from pathlib import Path
+-from typing import Callable, List, Optional
++from typing import Any, Callable, Dict, List, Optional
+ from playwright.async_api import BrowserContext, Page
+ from db import (
+     compute_profile_version,
+@@ -96,6 +96,9 @@
+     e = re.sub(r"\s+", " ", (expected_val or "").strip().lower())
+     if not c or not e:
+         return False
++    if e.startswith("+") and re.fullmatch(r"\+\d{1,4}", e):
++        # Dial code must match with digit boundaries (never match +354 or +918 for +91)
++        return bool(re.search(rf"(?<!\d){re.escape(e)}(?!\d)", c))
+     if c == e or e in c or c in e:
+         return True
+     c_digits = re.sub(r"\D+", "", c)
+@@ -146,11 +149,25 @@
+     return "Open to remote and hybrid opportunities."
+ 
+ 
++def _is_opaque_question(text: str) -> bool:
++    t = re.sub(r"\s+", " ", (text or "").strip())
++    if not t:
++        return True
++    if re.fullmatch(r"(?:ca|q|field|input|ctrl|auto)[_-]?\d+", t, re.I):
++        return True
++    if " " not in t and len(t) >= 14 and re.search(r"[a-z]", t, re.I) and re.search(r"\d", t):
++        return True
++    if re.fullmatch(r"[a-f0-9-]{16,}", t, re.I):
++        return True
++    return False
++
++
+ class SharedAnswerEngine:
+     """Central platform-independent answer resolution engine (unique request_id per question)."""
+ 
+     def __init__(self, profile_path: Path = PROFILE_PATH):
+         self.profile_path = profile_path
++        self.last_batch_stats: Dict[str, Any] = {}
+         init_db()
+ 
+     def load_profile(self) -> dict:
+@@ -174,6 +191,27 @@
+         request_id = q.request_id or f"REQ-{q_num:03d}"
+         q.request_id = request_id
+ 
++        if _is_opaque_question(q.question_text or q.field_label):
++            return AnswerDecision(
++                question_id=q.question_id,
++                question_text=q.question_text or q.field_label or "",
++                answer="",
++                request_id=request_id,
++                category="other",
++                selected_option=None,
++                source="unresolved_no_label",
++                answer_source="unresolved_no_label",
++                confidence=0.0,
++                valid=False,
++                unresolved=True,
++                validation_note="Missing meaningful question text (opaque ID only)",
++                error_message="Missing meaningful question text (opaque ID only)",
++                ai_requested=False,
++                ai_responded=False,
++                target=q.target or q.selector_metadata,
++                verification_status="UNRESOLVED",
++            )
++
+         raw_answer = ""
+         source = "unknown"
+         answer_source = "profile_verified"
+@@ -182,6 +220,7 @@
+         expected_answer_type = q.field_type or "text"
+         applied_format = ""
+         verification_status = "unverified"
++        evidence: list[str] = []
+         error_message = ""
+         ai_requested = False
+         ai_responded = False
+@@ -255,6 +294,7 @@
+             expected_answer_type = match_res.expected_answer_type
+             applied_format = match_res.applied_format
+             verification_status = "verified" if is_fact_backed else "sqlite_qa"
++            evidence = list(getattr(match_res, "evidence", None) or ([f"fact:{canonical_fact_key}"] if canonical_fact_key else []))
+ 
+         # Preserve rich location phrasing on free-text preferred location prompts
+         if category == "preferred_locations" and not q.available_options:
+@@ -266,39 +306,24 @@
+                 canonical_fact_key = "preferred_locations"
+                 verification_status = "verified"
+ 
+-        # 1. Fallback deterministic profile checks only for fields not yet resolved
+-        if not raw_answer and category == "skill_experience":
+-            skill = extract_skill_from_question(q.question_text)
+-            skills_blob = (
+-                f"{personal.get('skills_summary', '')} "
+-                f"{personal.get('current_title', '')} "
+-                f"{personal.get('certifications', '')}"
+-            ).lower()
+-            tool_yrs = str(personal.get("default_tool_experience_years") or personal.get("total_experience_years") or "").strip()
+-            if tool_yrs and skill and (skill in skills_blob or any(w in skills_blob for w in skill.split() if len(w) > 2)):
+-                raw_answer = tool_yrs
+-                source = "profile_rule"
++        # 1. Fallback deterministic personal profile checks (NEVER fallback to default_tool_experience_years!)
++        if not raw_answer and category == "personal_profile":
++            val = _match_personal_profile(q, personal)
++            if val:
++                raw_answer = str(val)
++                source = "profile_verified"
+                 verification_status = "verified"
+-        elif not raw_answer and category == "boolean_yes_no" and (
+-            match_res.status != "unverified_skill"
+-            or (q.field_type == "checkbox" and "how many year" in (q.question_text or "").lower())
++                evidence = [f"profile:{lbl_clean_early or 'personal'}"]
++        elif not raw_answer and category == "boolean_yes_no" and match_res.status != "unverified_skill" and (
++            q.field_type == "checkbox" and "how many year" in (q.question_text or "").lower()
+         ):
+-            q_low = q.question_text.lower()
+-            is_negative = any(neg in q_low for neg in ["visa", "sponsorship", "criminal", "disability"])
+-            target = "no" if is_negative else "yes"
+             for opt in q.available_options:
+-                if opt.strip().lower() == target:
++                if opt.strip().lower() == "yes":
+                     raw_answer = opt
+                     break
+             if raw_answer:
+                 source = "rule_yes_no"
+                 answer_source = "profile_verified"
+-                verification_status = "verified"
+-        elif not raw_answer and category == "personal_profile":
+-            val = _match_personal_profile(q, personal)
+-            if val:
+-                raw_answer = str(val)
+-                source = "profile_verified"
+                 verification_status = "verified"
+ 
+         # 1b. Prefilled / read-only check before overwriting or hitting SQLite/AI
+@@ -320,10 +345,62 @@
+                     validation_note="Prefilled value matches profile",
+                     target=q.target or q.selector_metadata,
+                 )
+-            if raw_answer and not _values_match(cur_val, raw_answer):
++            is_country_code_field = (
++                str((q.selector_metadata or {}).get("autocomplete") or "").lower() == "tel-country-code"
++                or "country-codes" in (q.question_id or "").lower()
++                or any(k in lbl_clean_early for k in ("country code", "dial code", "phone prefix"))
++            )
++            _has_digit = any(ch.isdigit() for ch in cur_val)
++            _is_pure_num = cur_val.replace(",", "").replace(".", "").strip().isdigit()
++            _domain_mismatch_reason = ""
++            if category in ("ctc_expected", "ctc_current", "skill_experience", "experience_years") and not _has_digit:
++                _domain_mismatch_reason = (
++                    f"Domain mismatch: non-numeric value '{cur_val}' found in {category} field"
++                    + (f" (expected '{raw_answer}')" if raw_answer else "")
++                )
++            elif category in ("boolean_yes_no", "interview_availability", "background_verification_consent") and _is_pure_num and len(cur_val.strip()) >= 3:
++                _domain_mismatch_reason = (
++                    f"Domain mismatch: numeric value '{cur_val}' found in {category} field"
++                    + (f" (expected '{raw_answer}')" if raw_answer else "")
++                )
++            elif category in ("preferred_locations",) and _is_pure_num and len(cur_val.strip()) >= 4:
++                _domain_mismatch_reason = (
++                    f"Domain mismatch: numeric value '{cur_val}' found in location field"
++                    + (f" (expected '{raw_answer}')" if raw_answer else "")
++                )
++
++            if _domain_mismatch_reason and not is_country_code_field:
+                 return AnswerDecision(
+                     question_id=q.question_id,
+                     question_text=q.question_text or q.field_label,
++                    canonical_question=canonical_question,
++                    canonical_fact_key=canonical_fact_key,
++                    expected_answer_type=expected_answer_type,
++                    applied_format=applied_format,
++                    verification_status="REVIEW_REQUIRED",
++                    answer=cur_val,
++                    request_id=request_id,
++                    category=category,
++                    selected_option=None,
++                    source="review",
++                    answer_source="review",
++                    confidence=0.2,
++                    valid=False,
++                    unresolved=False,
++                    validation_note=_domain_mismatch_reason,
++                    error_message=_domain_mismatch_reason,
++                    target=q.target or q.selector_metadata,
++                )
++
++            if raw_answer and not _values_match(cur_val, raw_answer) and not is_country_code_field:
++                return AnswerDecision(
++                    question_id=q.question_id,
++                    question_text=q.question_text or q.field_label,
++                    canonical_question=canonical_question,
++                    canonical_fact_key=canonical_fact_key,
++                    expected_answer_type=expected_answer_type,
++                    applied_format=applied_format,
++                    verification_status="REVIEW_REQUIRED",
+                     answer=cur_val,
+                     request_id=request_id,
+                     category=category,
+@@ -331,9 +408,10 @@
+                     source="review",
+                     answer_source="review",
+                     confidence=0.5,
+-                    valid=True,
++                    valid=False,
+                     unresolved=False,
+                     validation_note=f"Prefilled value '{cur_val}' differs from profile '{raw_answer}'",
++                    error_message=f"Prefilled value '{cur_val}' differs from profile '{raw_answer}'",
+                     target=q.target or q.selector_metadata,
+                 )
+             if is_readonly:
+@@ -528,6 +606,7 @@
+             answer=cleaned,
+             request_id=request_id,
+             category=category,
++            evidence=evidence,
+             selected_option=cleaned if q.field_type in ("radio", "checkbox", "select", "custom_dropdown") else None,
+             source=source,
+             answer_source=answer_source,
+@@ -549,6 +628,9 @@
+         use_ai: bool = True,
+         preferred_ai: str = "chatgpt",
+     ) -> List[AnswerDecision]:
++        import time
++
++        t0 = time.perf_counter()
+         results: List[AnswerDecision] = []
+         for idx, q in enumerate(questions, start=1):
+             if not q.question_number:
+@@ -558,10 +640,129 @@
+             results.append(
+                 await self.decide(
+                     q,
+-                    context=context,
++                    context=None,
+                     return_tab=return_tab,
+-                    use_ai=use_ai,
++                    use_ai=False,
+                     preferred_ai=preferred_ai,
+                 )
+             )
++        local_ms = round((time.perf_counter() - t0) * 1000.0, 2)
++
++        ai_indices = [
++            i
++            for i, dec in enumerate(results)
++            if dec.unresolved
++            and dec.source not in (
++                "conflict",
++                "ambiguous",
++                "incompatible_format",
++                "sensitive_excluded",
++                "unverified_skill",
++                "unresolved_no_label",
++            )
++            and not _is_opaque_question(questions[i].question_text or questions[i].field_label)
++        ]
++
++        ai_ms = 0.0
++        validation_ms = 0.0
++        ai_batch_requests = 0
++        ai_answered = 0
++
++        if use_ai and context is not None and ai_indices:
++            t_ai = time.perf_counter()
++            ai_batch_requests = 1
++            batch_req_id = f"REQ-BATCH-{questions[ai_indices[0]].question_number:03d}"
++            ai_questions = [questions[i] for i in ai_indices]
++            profile_data = self.load_profile()
++            facts_rows = list_candidate_facts() if self.profile_path == PROFILE_PATH else []
++            facts_by_key = {row["fact_key"]: row for row in facts_rows}
++
++            _transport = query_shared_ai if "Mock" in type(query_shared_ai).__name__ else None
++            parsed, bridge_res, parse_err = await query_structured_ai(
++                context,
++                ai_questions,
++                profile_data,
++                facts_by_key=facts_by_key,
++                request_id=batch_req_id,
++                return_tab=return_tab,
++                preferred=preferred_ai,
++                transport_fn=_transport,
++            )
++            ai_ms = round((time.perf_counter() - t_ai) * 1000.0, 2)
++            t_val = time.perf_counter()
++
++            if parsed is not None:
++                res_by_fid = {r.field_id.strip(): r for r in parsed.results}
++                for i in ai_indices:
++                    q = questions[i]
++                    item = res_by_fid.get(q.question_id.strip())
++                    if not item:
++                        results[i].ai_requested = True
++                        results[i].ai_responded = False
++                        results[i].verification_status = "REVIEW"
++                        results[i].error_message = f"Missing field_id '{q.question_id}' in batch AI response"
++                        continue
++
++                    if item.decision != "ANSWER":
++                        results[i].ai_requested = True
++                        results[i].ai_responded = True
++                        results[i].verification_status = "REVIEW" if item.decision == "REVIEW" else "UNRESOLVED"
++                        results[i].error_message = item.reason or f"AI decision {item.decision}"
++                        continue
++
++                    valid, cleaned, note = validate_answer(
++                        q,
++                        item.answer_value,
++                        category=results[i].category,
++                    )
++                    if not valid or not cleaned:
++                        results[i].ai_requested = True
++                        results[i].ai_responded = True
++                        results[i].verification_status = "REVIEW"
++                        results[i].error_message = note or "AI answer failed validation/cleaning"
++                        continue
++
++                    ai_answered += 1
++                    results[i] = AnswerDecision(
++                        question_id=q.question_id,
++                        question_text=q.question_text or q.field_label,
++                        canonical_question=q.canonical_question or q.question_text,
++                        canonical_fact_key=q.canonical_fact_key,
++                        expected_answer_type=item.answer_type or q.field_type,
++                        applied_format=item.answer_type or q.field_type,
++                        verification_status="ai_resolved",
++                        answer=cleaned,
++                        request_id=batch_req_id,
++                        category=results[i].category,
++                        selected_option=cleaned if q.field_type in ("radio", "checkbox", "select", "custom_dropdown", "combobox") else None,
++                        source="ai_generated",
++                        answer_source="ai_generated",
++                        confidence=float(item.confidence or 0.85),
++                        valid=True,
++                        unresolved=False,
++                        validation_note="",
++                        error_message="",
++                        ai_requested=True,
++                        ai_responded=True,
++                        target=q.target or q.selector_metadata,
++                    )
++            else:
++                err_msg = parse_err or getattr(bridge_res, "error", "") or "Batch AI request failed"
++                for i in ai_indices:
++                    results[i].ai_requested = True
++                    results[i].ai_responded = False
++                    results[i].verification_status = "REVIEW"
++                    results[i].error_message = err_msg
++            validation_ms = round((time.perf_counter() - t_val) * 1000.0, 2)
++
++        self.last_batch_stats = {
++            "total_detected": len(questions),
++            "locally_resolved": sum(1 for d in results if not d.unresolved and not d.ai_requested),
++            "sent_to_ai": len(ai_indices) if (use_ai and context is not None) else 0,
++            "ai_answered": ai_answered,
++            "ai_batch_requests": ai_batch_requests,
++            "local_resolution_ms": local_ms,
++            "ai_batch_ms": ai_ms,
++            "validation_ms": validation_ms,
++        }
+         return results
+--- a/backend/workday_portal.py
++++ b/backend/workday_portal.py
+@@ -1,4 +1,5 @@
+ import asyncio
++import uuid
+ from pathlib import Path
+ from playwright.async_api import async_playwright
+ from adapters import detect_best_adapter
+@@ -7,6 +8,7 @@
+     compute_profile_version,
+     log_job,
+     record_application_field_result,
++    record_diagnostic_event,
+     record_event,
+     record_pending_question,
+     save_qa,
+@@ -43,6 +45,10 @@
+     "fields_filled": 0,
+     "fields_verified": 0,
+     "fields_completed": 0,
++    "answers_resolved": 0,
++    "application_run_id": "",
++    "application_submitted": False,
++    "application_completed": False,
+     "fields_failed": 0,
+     "fields_requiring_review": 0,
+     "skipped_required_fields": 0,
+@@ -196,6 +202,22 @@
+     return any(u.startswith(p) for p in ("chrome://", "chrome-extension://", "devtools://", "edge://"))
+ 
+ 
++def _reconcile_extension_snapshot(extension_fields: list[dict] | None, raw_fields: list[dict]) -> dict:
++    """Reconcile extension-supplied fields against live backend DOM snapshot."""
++    ext = extension_fields or []
++    ext_ids = [str(f.get("question_id") or f.get("uid") or f.get("id") or "") for f in ext if isinstance(f, dict)]
++    ext_set = {x for x in ext_ids if x}
++    back_set = {str(f.get("question_id") or "") for f in raw_fields if f.get("question_id")}
++    matched = sorted(ext_set & back_set)
++    return {
++        "extension_count": len(ext),
++        "backend_count": len(raw_fields),
++        "matched_count": len(matched),
++        "unmatched_extension_ids": sorted(ext_set - back_set),
++        "unmatched_backend_ids": sorted(back_set - ext_set) if ext else [],
++    }
++
++
+ async def run_portal_autofill(
+     target_url: str = "",
+     auto_click_next: bool = False,
+@@ -203,14 +225,21 @@
+     preferred_ai: str = "chatgpt",
+     semi_auto: bool = True,
+     portal_hint: str = "",
++    extension_fields: list[dict] | None = None,
++    completed_field_ids: set[str] | None = None,
+ ) -> dict:
+     """
+     Unified sequential multi-platform autofill pipeline with unique request_id,
+     strict locator verification, retry handling, and post-verification counters.
+     Never clicks Submit, Cancel, Close, or Discard.
+     """
++    run_id = f"run_{uuid.uuid4().hex[:10]}"
+     _set_portal_state(
+         active=True,
++        application_run_id=run_id,
++        answers_resolved=0,
++        application_submitted=False,
++        application_completed=False,
+         step="ANALYZING",
+         scope="Scope: page",
+         turn_number=0,
+@@ -288,6 +317,21 @@
+                 company=job_details.get("company", ""),
+                 location=job_details.get("location", ""),
+             )
++            diag_tab_evt = record_diagnostic_event(
++                "TAB_DETECTED",
++                f"{adapter.platform_name.title()} application identified by backend.",
++                application_run_id=run_id,
++                level="SUCCESS",
++                component="backend",
++                feature="autofill",
++                portal=adapter.platform_name,
++                company=job_details.get("company", ""),
++                job_title=job_details.get("job_title", title),
++                tab_url=url,
++                step="TAB_DETECTION",
++                status="PASSED",
++            )
++            ws_hub.publish_nowait("diagnostic_event", {"event_item": diag_tab_evt})
+ 
+             # Delegate cleanly to Chat Turn Engine when a pop-up / drawer overlay is active
+             overlay_tgt, overlay_turn = await find_overlay_across_frames(portal_page)
+@@ -347,7 +391,11 @@
+                 else {"uploaded": False, "reason": "Resume file missing"}
+             )
+ 
++            import time as _time
++            _t_ext0 = _time.perf_counter()
+             raw_fields = await adapter.extract_form_fields(portal_page)
++            extraction_ms = round((_time.perf_counter() - _t_ext0) * 1000.0, 2)
++            reconciliation = _reconcile_extension_snapshot(extension_fields, raw_fields)
+             questions = adapter.normalize_questions(raw_fields, job_details)
+             raw_by_id = {f["question_id"]: f for f in raw_fields}
+ 
+@@ -355,12 +403,62 @@
+ 
+             engine = SharedAnswerEngine(PROFILE_PATH)
+             profile_ver = compute_profile_version(PROFILE_PATH)
+-
++            completed_ids = set(completed_field_ids or set())
++            pending_qs = []
+             for idx, q in enumerate(questions, start=1):
++                if q.question_id in completed_ids:
++                    continue
+                 if not q.question_number:
+                     q.question_number = idx
+                 if not q.request_id:
+                     q.request_id = f"REQ-{q.question_number:03d}"
++                pending_qs.append(q)
++
++            _set_portal_state(step="ANALYZING", execution_status="RESOLVING_LOCAL_AND_BATCH_AI")
++            batch_decisions = await engine.decide_batch(
++                pending_qs,
++                context=context,
++                return_tab=portal_page,
++                use_ai=use_chatgpt_fallback,
++                preferred_ai=preferred_ai,
++            )
++            decisions_by_qid = {q.question_id: d for q, d in zip(pending_qs, batch_decisions)}
++            _t_fill0 = _time.perf_counter()
++
++            diag_counts = {
++                "total_detected": len(questions),
++                "classified": 0,
++                "answered_from_profile": 0,
++                "answered_from_sqlite": 0,
++                "sent_to_chatgpt": 0,
++                "requiring_manual_review": 0,
++                "filled_ok": 0,
++                "verified_ok": 0,
++                "failed": 0,
++                "skipped": 0,
++            }
++            failed_details = []
++            actions_log: list[dict] = []
++            action_results_log: list[dict] = []
++            record_diagnostic_event(
++                "PAGE_DISCOVERED",
++                f"Discovered {len(questions)} form field(s) on {adapter.platform_name}.",
++                application_run_id=run_id,
++                level="INFO",
++                component="adapter",
++                feature="autofill",
++                portal=adapter.platform_name,
++                company=job_details.get("company", ""),
++                job_title=job_details.get("job_title", title),
++                tab_url=portal_page.url,
++                step="FIELD_DISCOVERY",
++                status="PASSED",
++            )
++
++            for idx, q in enumerate(questions, start=1):
++                if q.question_id in completed_ids:
++                    diag_counts["skipped"] += 1
++                    continue
+ 
+                 raw = raw_by_id.get(q.question_id, {})
+                 target_desc = f"{q.field_type}:{q.question_id}"
+@@ -380,33 +478,42 @@
+                     execution_status=f"ANALYZING_{q.request_id}",
+                 )
+ 
+-                def _stage_cb(stage_name: str):
+-                    if stage_name == "AI_THINKING":
+-                        _set_portal_state(
+-                            step="AI_THINKING",
+-                            chatgpt_request_status=f"SENT:{q.request_id}",
+-                            chatgpt_status=f"GENERATING:{q.request_id}",
+-                        )
+-                    elif stage_name == "EXTRACTING_RESPONSE":
+-                        _set_portal_state(
+-                            step="EXTRACTING_RESPONSE",
+-                            chatgpt_response_status=f"EXTRACTING:{q.request_id}",
+-                            chatgpt_status=f"EXTRACTING:{q.request_id}",
+-                        )
+-
+-                decision = await engine.decide(
+-                    q,
+-                    context=context,
+-                    return_tab=portal_page,
+-                    use_ai=use_chatgpt_fallback,
+-                    preferred_ai=preferred_ai,
+-                    on_stage=_stage_cb,
++                decision = decisions_by_qid[q.question_id]
++                diag_counts["classified"] += 1
++                _ev_list = list(getattr(decision, "evidence", None) or ([f"fact:{decision.canonical_fact_key}"] if getattr(decision, "canonical_fact_key", "") else []))
++                _action_status = (
++                    "PREFILLED" if decision.source == "prefilled"
++                    else ("SKIPPED" if decision.source == "skipped_optional"
++                    else ("REVIEW_REQUIRED" if (decision.source == "review" or decision.unresolved or not decision.answer)
++                    else "READY"))
+                 )
+-
++                actions_log.append({
++                    "run_id": run_id,
++                    "page_url": portal_page.url,
++                    "field_id": q.question_id,
++                    "detected_label": q.question_text or q.field_label,
++                    "semantic_type": decision.category,
++                    "control_type": q.field_type,
++                    "locator_info": {"uid": raw.get("uid", ""), "target": q.selector_metadata},
++                    "value": decision.answer,
++                    "answer_source": decision.answer_source,
++                    "evidence": _ev_list,
++                    "confidence": decision.confidence,
++                    "status": _action_status,
++                    "verification_required": _action_status == "READY",
++                    "review_reason": decision.validation_note or decision.error_message if _action_status == "REVIEW_REQUIRED" else "",
++                })
+                 if decision.ai_requested:
+                     PORTAL_STATE["ai_requests_sent"] += 1
++                    diag_counts["sent_to_chatgpt"] += 1
+                 if decision.ai_responded:
+                     PORTAL_STATE["ai_responses_received"] += 1
++                if decision.source in ("sqlite_db", "sqlite_qa") or "sqlite" in str(decision.answer_source):
++                    diag_counts["answered_from_sqlite"] += 1
++                elif "profile" in str(decision.answer_source) or "fact" in str(decision.source) or "preference" in str(decision.source) or "skill" in str(decision.source):
++                    diag_counts["answered_from_profile"] += 1
++                if decision.unresolved or decision.source in ("review", "unresolved", "NEEDS_CANDIDATE_INPUT"):
++                    diag_counts["requiring_manual_review"] += 1
+ 
+                 _set_portal_state(
+                     question_category=decision.category,
+@@ -424,6 +531,7 @@
+                     PORTAL_STATE["fields_filled"] += 1
+                     PORTAL_STATE["fields_verified"] += 1
+                     PORTAL_STATE["fields_completed"] += 1
++                    action_results_log.append({"field_id": q.question_id, "attempted": False, "filled": True, "verified": True, "actual_value": decision.answer, "status": "VERIFIED", "reason": "Prefilled value matches profile"})
+                     _set_portal_state(step="VERIFIED", injection_status="PRE_FILLED", verification_status="PREFILLED_MATCH")
+                     filled_log.append({
+                         "request_id": q.request_id,
+@@ -439,9 +547,35 @@
+                     _set_portal_state(
+                         step="REVIEW_REQUIRED",
+                         injection_status="PRESERVED_MISMATCH",
+-                        verification_status="REVIEW",
++                        verification_status="REVIEW_REQUIRED",
+                         last_error=decision.validation_note,
+                     )
++                    err_evt = record_diagnostic_event(
++                        "FIELD_VALUE_MISMATCH",
++                        decision.validation_note or "Prefilled value differs from profile",
++                        application_run_id=run_id,
++                        request_id=q.request_id,
++                        level="WARNING",
++                        component="answer_engine",
++                        feature="field_mapping",
++                        portal=adapter.platform_name,
++                        company=job_details.get("company", ""),
++                        job_title=job_details.get("job_title", title),
++                        tab_url=portal_page.url,
++                        question_id=q.question_id,
++                        field_id=q.question_id,
++                        step="FIELD_VERIFICATION",
++                        status="REVIEW_REQUIRED",
++                        error_code="FIELD_VALUE_MISMATCH",
++                        technical_details=f"category={decision.category}; control_type={q.field_type}; uid={raw.get('uid', '')}",
++                        expected_value_safe=decision.canonical_fact_key or decision.category,
++                        actual_value_safe=str(decision.answer or ""),
++                        recovery_action="Preserved existing DOM value and flagged field for manual review",
++                        recovery_result="REVIEW_REQUIRED",
++                        user_action_required="Inspect field-to-fact association and confirm the correct value before submitting.",
++                    )
++                    ws_hub.publish_nowait("diagnostic_event", {"event_item": err_evt})
++                    action_results_log.append({"field_id": q.question_id, "attempted": False, "filled": False, "verified": False, "actual_value": decision.answer, "status": "REVIEW_REQUIRED", "reason": decision.validation_note or "Prefilled mismatch"})
+                     review_log.append({
+                         "request_id": q.request_id,
+                         "question_id": q.question_id,
+@@ -517,6 +651,7 @@
+                         "question": q.question_text,
+                         "reason": reason_txt,
+                     })
++                    action_results_log.append({"field_id": q.question_id, "attempted": False, "filled": False, "verified": False, "actual_value": "", "status": "REVIEW_REQUIRED", "reason": reason_txt})
+                     continue
+ 
+                 _set_portal_state(step="ANSWER_READY", execution_status=f"ANSWER_READY:{q.request_id}")
+@@ -592,6 +727,26 @@
+                         "verified": True,
+                         "actual": ver_info,
+                     })
++                    action_results_log.append({"field_id": q.question_id, "attempted": True, "filled": True, "verified": True, "actual_value": ver_info, "status": "VERIFIED", "reason": ""})
++                    record_diagnostic_event(
++                        "FIELD_VERIFIED",
++                        f"Verified {q.question_text or q.field_label} = '{ver_info}'",
++                        application_run_id=run_id,
++                        request_id=q.request_id,
++                        level="SUCCESS",
++                        component="adapter",
++                        feature="autofill",
++                        portal=adapter.platform_name,
++                        company=job_details.get("company", ""),
++                        job_title=job_details.get("job_title", title),
++                        tab_url=portal_page.url,
++                        question_id=q.question_id,
++                        field_id=q.question_id,
++                        step="DOM_READBACK",
++                        status="VERIFIED",
++                        expected_value_safe=str(decision.answer or ""),
++                        actual_value_safe=str(ver_info or ""),
++                    )
+                 else:
+                     PORTAL_STATE["fields_failed"] += 1
+                     if q.required:
+@@ -621,6 +776,32 @@
+                         execution_status=f"FAILED:{q.request_id}",
+                         last_error=reason,
+                     )
++                    fail_evt = record_diagnostic_event(
++                        "FIELD_FAILED",
++                        reason,
++                        application_run_id=run_id,
++                        request_id=q.request_id,
++                        level="ERROR",
++                        component="adapter",
++                        feature="field_fill",
++                        portal=adapter.platform_name,
++                        company=job_details.get("company", ""),
++                        job_title=job_details.get("job_title", title),
++                        tab_url=portal_page.url,
++                        question_id=q.question_id,
++                        field_id=q.question_id,
++                        step="BROWSER_INTERACTION" if not fill_ok else "DOM_READBACK",
++                        status="FAILED",
++                        error_code="STALE_LOCATOR" if "stale" in reason.lower() or "missing" in reason.lower() else "FIELD_VERIFICATION_FAILED",
++                        technical_details=f"control_type={q.field_type}; uid={raw.get('uid', '')}; fill_ok={fill_ok}",
++                        expected_value_safe=str(decision.answer or ""),
++                        actual_value_safe=str(ver_info or ""),
++                        recovery_action="Queued question in pending_questions for retry or manual review",
++                        recovery_result="QUEUED",
++                        user_action_required="Re-scan the form or complete this field manually before submitting.",
++                    )
++                    ws_hub.publish_nowait("diagnostic_event", {"event_item": fail_evt})
++                    action_results_log.append({"field_id": q.question_id, "attempted": True, "filled": bool(fill_ok), "verified": False, "actual_value": str(ver_info or ""), "status": "FAILED", "reason": reason})
+                     record_pending_question(
+                         q.question_text or q.field_label,
+                         field_type=q.field_type,
+@@ -646,6 +827,17 @@
+                         "question_id": q.question_id,
+                         "question": q.question_text,
+                         "reason": reason,
++                    })
++                    diag_counts["failed"] += 1
++                    failed_details.append({
++                        "original_question": q.question_text or q.field_label,
++                        "detected_field_type": q.field_type,
++                        "semantic_category": decision.category,
++                        "evidence_used": getattr(decision, "canonical_fact_key", ""),
++                        "proposed_answer": decision.answer,
++                        "actual_dom_value": ver_info,
++                        "failure_reason": reason,
++                        "retry_count": len(raw.get("_steps_attempted") or []),
+                     })
+ 
+             page_errors = await _scan_page_errors(portal_page)
+@@ -697,16 +889,73 @@
+ 
+             err_messages = [pe["message"] for pe in page_errors]
+             failed_reasons = [f["reason"] for f in failed_log]
++            diag_counts["filled_ok"] = PORTAL_STATE["fields_filled"]
++            diag_counts["verified_ok"] = PORTAL_STATE["fields_verified"]
++
++            # Independent phone & country-code verification status
++            cc_items = [x for x in filled_log if "country code" in (x.get("field") or "").lower()]
++            cc_fails = [x for x in failed_log if "country code" in (x.get("question") or "").lower() or "country code" in (x.get("reason") or "").lower()]
++            ph_items = [x for x in filled_log if (x.get("field") or "").lower() in ("phone", "phone number", "mobile", "mobile number")]
++            ph_fails = [x for x in failed_log if (x.get("question") or "").lower() in ("phone", "phone number", "mobile", "mobile number")]
++            cc_verified = True if cc_items and not cc_fails else (False if cc_fails else None)
++            ph_verified = True if ph_items and not ph_fails else (False if ph_fails else None)
++            phone_summary = []
++            if cc_verified is True:
++                phone_summary.append(f"Country code: {cc_items[0].get('actual') or 'India (+91)'} — VERIFIED")
++            elif cc_verified is False:
++                phone_summary.append(f"Country code: NEEDS ATTENTION ({cc_fails[0].get('reason', 'mismatch')})")
++            if ph_verified is True:
++                phone_summary.append(f"Phone number: {ph_items[0].get('actual') or ph_items[0].get('value')} — VERIFIED")
++            elif ph_verified is False:
++                phone_summary.append(f"Phone number: NEEDS ATTENTION ({ph_fails[0].get('reason', 'mismatch')})")
++
++            browser_fill_ms = round((_time.perf_counter() - _t_fill0) * 1000.0, 2)
++            batch_stats = getattr(engine, "last_batch_stats", {}) or {}
++            diagnostics = {
++                **diag_counts,
++                "failed_details": failed_details,
++                "country_code_verified": cc_verified,
++                "phone_number_verified": ph_verified,
++                "phone_summary": phone_summary,
++                "ai_batch_requests": batch_stats.get("ai_batch_requests", 0),
++                "locally_resolved": batch_stats.get("locally_resolved", 0),
++                "sent_to_ai": batch_stats.get("sent_to_ai", 0),
++                "ai_answered": batch_stats.get("ai_answered", 0),
++                "timing_ms": {
++                    "extraction_ms": extraction_ms,
++                    "local_resolution_ms": batch_stats.get("local_resolution_ms", 0.0),
++                    "ai_batch_ms": batch_stats.get("ai_batch_ms", 0.0),
++                    "validation_ms": batch_stats.get("validation_ms", 0.0),
++                    "browser_fill_ms": browser_fill_ms,
++                },
++                "field_registry": {
++                    q.question_id: {
++                        "question": q.question_text or q.field_label,
++                        "semantic_category": decisions_by_qid[q.question_id].category if q.question_id in decisions_by_qid else "",
++                        "control_type": q.field_type,
++                        "locator_uid": (raw_by_id.get(q.question_id) or {}).get("uid", ""),
++                        "answer": decisions_by_qid[q.question_id].answer if q.question_id in decisions_by_qid else "",
++                        "status": decisions_by_qid[q.question_id].verification_status if q.question_id in decisions_by_qid else "SKIPPED",
++                    }
++                    for q in questions
++                },
++            }
+             _set_portal_state(
+                 step=final_step,
+                 execution_status=exec_status,
+                 page_errors=err_messages,
++                diagnostics=diagnostics,
+             )
+ 
+             return {
+                 "status": "filled",
++                "run_id": run_id,
++                "actions": actions_log,
++                "action_results": action_results_log,
+                 "platform": adapter.platform_name,
+                 "portal_hint": portal_hint or adapter.platform_name,
++                "snapshot_reconciliation": reconciliation,
++                "diagnostics": diagnostics,
+                 "semi_auto_paused": bool(semi_auto and submit_highlighted and not has_any_errors),
+                 "submit_highlighted": submit_highlighted,
+                 "step_highlighted": step_highlighted,
+--- a/backend/tests/test_dynamic_form_intelligence.py
++++ b/backend/tests/test_dynamic_form_intelligence.py
+@@ -0,0 +1,194 @@
++import asyncio
++import json
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++BACKEND_DIR = Path(__file__).resolve().parents[1]
++if str(BACKEND_DIR) not in sys.path:
++    sys.path.insert(0, str(BACKEND_DIR))
++
++import db
++from adapters.generic_adapter import GenericAdapter
++from engine.answer_engine import SharedAnswerEngine
++from engine.models import NormalizedQuestion
++
++
++class TestDynamicFormIntelligence(unittest.TestCase):
++    def setUp(self):
++        self.tmpdir = tempfile.TemporaryDirectory()
++        self.orig_db_path = db.DB_PATH
++        db.DB_PATH = Path(self.tmpdir.name) / "test_dyn.db"
++        db.init_db()
++        self.prof = {
++            "personal": {
++                "first_name": "Shubham",
++                "last_name": "Phanse",
++                "full_name": "Shubham Dilipkumar Phanse",
++                "email": "shubham.phanse.engineer@gmail.com",
++                "phone": "8087577789",
++                "city": "Thane",
++                "country": "India",
++                "total_experience_years": "5",
++                "notice_period_days": "0",
++                "immediate_joiner": "Yes",
++                "skills_summary": "AWS, Kubernetes, Terraform, Docker, Azure, Linux, Python, Jenkins",
++            }
++        }
++        self.prof_path = Path(self.tmpdir.name) / "profile.json"
++        self.prof_path.write_text(json.dumps(self.prof), encoding="utf-8")
++        db.sync_candidate_facts_from_profile(self.prof)
++
++    def tearDown(self):
++        db.DB_PATH = self.orig_db_path
++        self.tmpdir.cleanup()
++
++    def test_01_unseen_wordings_and_false_positive_guards(self):
++        engine = SharedAnswerEngine(profile_path=self.prof_path)
++        jd = "Looking for a Cloud DevOps Engineer with Kubernetes, Terraform, and AWS."
++
++        async def _run():
++            qs = [
++                NormalizedQuestion(
++                    platform="generic", company="Acme", job_title="DevOps", job_description=jd,
++                    question_id="q_prof_exp", question_text="How many years have you worked professionally?",
++                    field_label="How many years have you worked professionally?", field_type="number",
++                ),
++                NormalizedQuestion(
++                    platform="generic", company="Acme", job_title="DevOps", job_description=jd,
++                    question_id="q_overall_exp", question_text="Please mention your overall work experience.",
++                    field_label="Please mention your overall work experience.", field_type="text",
++                ),
++                NormalizedQuestion(
++                    platform="generic", company="Acme", job_title="DevOps", job_description=jd,
++                    question_id="q_relevant_exp", question_text="How much experience do you have relevant to this position?",
++                    field_label="How much experience do you have relevant to this position?", field_type="number",
++                ),
++                NormalizedQuestion(
++                    platform="generic", company="Acme", job_title="DevOps", job_description=jd,
++                    question_id="q_bare_exp", question_text="Experience",
++                    field_label="Experience", field_type="text",
++                ),
++                NormalizedQuestion(
++                    platform="generic", company="Acme", job_title="DevOps", job_description=jd,
++                    question_id="q_avail", question_text="What is your current joining availability?",
++                    field_label="What is your current joining availability?", field_type="select",
++                    available_options=["Immediate", "15 days", "30 days", "60 days"],
++                ),
++                NormalizedQuestion(
++                    platform="generic", company="Acme", job_title="DevOps", job_description=jd,
++                    question_id="q_imm", question_text="Are you available to join immediately?",
++                    field_label="Are you available to join immediately?", field_type="radio",
++                    available_options=["Yes", "No"],
++                ),
++                NormalizedQuestion(
++                    platform="generic", company="Acme", job_title="DevOps", job_description=jd,
++                    question_id="q_skills", question_text="Mention your core technical competencies.",
++                    field_label="Mention your core technical competencies.", field_type="textarea",
++                    constraints={"max_chars": 60},
++                ),
++                NormalizedQuestion(
++                    platform="generic", company="Acme", job_title="DevOps", job_description=jd,
++                    question_id="q_tech_list", question_text="List technologies you have hands-on experience with.",
++                    field_label="List technologies you have hands-on experience with.", field_type="text",
++                ),
++            ]
++            decs = await engine.decide_batch(qs, context=None, use_ai=False)
++            by_id = {d.question_id: d for d in decs}
++
++            # Total / professional experience grounded in total_experience_years
++            self.assertEqual(by_id["q_prof_exp"].answer, "5")
++            self.assertTrue(by_id["q_prof_exp"].evidence)
++            self.assertIn("5", by_id["q_overall_exp"].answer)
++
++            # Relevant role-specific experience & bare "Experience" must NOT equate to total_experience_years
++            self.assertTrue(by_id["q_relevant_exp"].unresolved)
++            self.assertTrue(by_id["q_bare_exp"].unresolved)
++
++            # Joining availability & immediate joiner
++            self.assertEqual(by_id["q_avail"].answer, "Immediate")
++            self.assertEqual(by_id["q_imm"].answer, "Yes")
++
++            # Dynamic JD-prioritized skills within max_chars
++            self.assertLessEqual(len(by_id["q_skills"].answer), 60)
++            self.assertIn("AWS", by_id["q_skills"].answer)
++            self.assertIn("Kubernetes", by_id["q_tech_list"].answer)
++
++        asyncio.run(_run())
++
++    def test_02_playwright_direct_execution_and_dom_readback_across_controls(self):
++        adapter = GenericAdapter()
++        engine = SharedAnswerEngine(profile_path=self.prof_path)
++        html = """
++        <form>
++          <label for="f_name">Full Name *</label>
++          <input id="f_name" type="text" required />
++
++          <label for="f_exp">How many years have you worked professionally? *</label>
++          <input id="f_exp" type="number" required />
++
++          <label for="f_avail">What is your current joining availability? *</label>
++          <select id="f_avail" required>
++            <option value="">Select</option>
++            <option value="imm">Immediate</option>
++            <option value="30d">30 days</option>
++          </select>
++
++          <fieldset role="radiogroup" aria-label="Are you available to join immediately?">
++            <legend>Are you available to join immediately?</legend>
++            <label><input type="radio" name="imm_join" value="Yes" /> Yes</label>
++            <label><input type="radio" name="imm_join" value="No" /> No</label>
++          </fieldset>
++
++          <label for="f_skills">Mention your core technical competencies.</label>
++          <textarea id="f_skills"></textarea>
++
++          <label><input id="f_consent" type="checkbox" required /> I agree to privacy terms and background check consent.</label>
++        </form>
++        """
++
++        async def _run():
++            from playwright.async_api import async_playwright
++
++            async with async_playwright() as pw:
++                browser = await pw.chromium.launch()
++                page = await browser.new_page()
++                await page.set_content(html)
++
++                raws = await adapter.extract_form_fields(page)
++                raw_by_id = {f["question_id"]: f for f in raws}
++                norms = adapter.normalize_questions(raws, {
++                    "company": "DynCorp",
++                    "job_title": "Cloud DevOps Engineer",
++                    "job_description": "Kubernetes Terraform AWS",
++                })
++                decs = await engine.decide_batch(norms, context=None, use_ai=False)
++
++                verified_ids = []
++                for q, d in zip(norms, decs):
++                    if q.question_id == "f_consent":
++                        # Legal/privacy consent checkbox must remain manual (unresolved / never auto-checked)
++                        self.assertTrue(d.unresolved)
++                        continue
++                    self.assertFalse(d.unresolved, f"Unexpected unresolved {q.question_id}: {d}")
++                    ok_f, err_f = await adapter.fill_single_field(page, d, raw_by_id[q.question_id])
++                    self.assertTrue(ok_f, f"Fill failed for {q.question_id}: {err_f}")
++                    ok_v, ver_v = await adapter.verify_single_field(page, d, raw_by_id[q.question_id])
++                    self.assertTrue(ok_v, f"Verify failed for {q.question_id}: {ver_v}")
++                    verified_ids.append(q.question_id)
++
++                self.assertEqual(await page.locator("#f_name").input_value(), "Shubham Dilipkumar Phanse")
++                self.assertEqual(await page.locator("#f_exp").input_value(), "5")
++                self.assertEqual(await page.locator("#f_avail").input_value(), "imm")
++                self.assertTrue(await page.locator("input[name='imm_join'][value='Yes']").is_checked())
++                self.assertIn("Kubernetes", await page.locator("#f_skills").input_value())
++                self.assertFalse(await page.locator("#f_consent").is_checked())
++                self.assertEqual(len(verified_ids), 5)
++                await browser.close()
++
++        asyncio.run(_run())
++
++
++if __name__ == "__main__":
++    unittest.main()
+--- a/chrome-extension/popup.html
++++ b/chrome-extension/popup.html
+@@ -2,39 +2,100 @@
+ <html>
+ <head>
+   <meta charset="utf-8" />
++  <link rel="icon" type="image/png" href="icons/icon32.png" />
+   <style>
++    :root {
++      --bg: #f1f5f9;
++      --card-bg: #ffffff;
++      --border: #e2e8f0;
++      --text: #0f172a;
++      --muted: #475569;
++      --input-bg: #ffffff;
++      --input-border: #cbd5e1;
++      --tab-bg: #ffffff;
++      --tab-text: #334155;
++      --accent: #4f46e5;
++      --accent-hover: #4338ca;
++      --snap-bg: #eef2ff;
++      --snap-border: #c7d2fe;
++      --snap-text: #1e1b4b;
++      --semi-bg: #ecfdf5;
++      --semi-border: #6ee7b7;
++      --semi-text: #065f46;
++      --status-bg: #f8fafc;
++      --bridge-bg: #f8fafc;
++    }
++    body.dark {
++      --bg: #0b1120;
++      --card-bg: #111827;
++      --border: #1e293b;
++      --text: #f1f5f9;
++      --muted: #94a3b8;
++      --input-bg: #0f172a;
++      --input-border: #334155;
++      --tab-bg: #1e293b;
++      --tab-text: #cbd5e1;
++      --accent: #6366f1;
++      --accent-hover: #4f46e5;
++      --snap-bg: #1e1b4b;
++      --snap-border: #3730a3;
++      --snap-text: #e0e7ff;
++      --semi-bg: #064e3b;
++      --semi-border: #059669;
++      --semi-text: #a7f3d0;
++      --status-bg: #0f172a;
++      --bridge-bg: #0f172a;
++    }
+     * { box-sizing: border-box; }
+-    body { font-family: Arial, sans-serif; width: 100%; min-width: 320px; padding: 10px; margin: 0; color: #111827; background: #ffffff; }
+-    .portal-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; }
+-    .portal-tab { padding: 6px 4px; text-align: center; cursor: pointer; font-weight: bold; font-size: 11px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; }
+-    .portal-tab.active { background: #2563eb; color: #ffffff; border-color: #1d4ed8; }
+-    .card { border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; background: #f8fafc; margin-bottom: 8px; }
+-    .section-title { font-size: 11px; font-weight: bold; color: #1e293b; text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
+-    label { display: block; font-size: 11px; font-weight: bold; margin-top: 6px; color: #334155; }
+-    input, select, textarea { width: 100%; padding: 5px 6px; margin-top: 2px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; }
++    body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; width: 100%; min-width: 320px; padding: 10px; margin: 0; color: var(--text); background: var(--bg); transition: background 0.2s, color 0.2s; }
++    .app-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; padding: 6px 8px; background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; }
++    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: var(--text); }
++    .brand img { width: 20px; height: 20px; border-radius: 5px; }
++    .theme-btn { width: 30px; height: 30px; margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--tab-bg); color: var(--tab-text); border: 1px solid var(--input-border); cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.15s; }
++    .theme-btn:hover { border-color: var(--accent); transform: scale(1.06); }
++    .theme-btn svg { width: 16px; height: 16px; display: block; }
++    .portal-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 8px; }
++    .portal-tab { padding: 6px 4px; text-align: center; cursor: pointer; font-weight: 600; font-size: 11px; background: var(--tab-bg); border: 1px solid var(--input-border); border-radius: 6px; color: var(--tab-text); transition: all 0.15s; }
++    .portal-tab.active { background: linear-gradient(135deg, #4f46e5, #06b6d4); color: #ffffff; border-color: transparent; box-shadow: 0 2px 6px rgba(79,70,229,0.28); }
++    .card { border: 1px solid var(--border); border-radius: 8px; padding: 9px; background: var(--card-bg); margin-bottom: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
++    .section-title { font-size: 11px; font-weight: 700; color: var(--text); text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
++    label { display: block; font-size: 11px; font-weight: 600; margin-top: 6px; color: var(--muted); }
++    input, select, textarea { width: 100%; padding: 5px 7px; margin-top: 2px; font-size: 11px; border: 1px solid var(--input-border); border-radius: 6px; background: var(--input-bg); color: var(--text); }
+     .row2 { display: flex; gap: 6px; }
+     .row2 > div { flex: 1; }
+     .row3 { display: flex; gap: 6px; }
+     .row3 > div { flex: 1; }
+-    .toggle-row { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 11px; color: #0f172a; font-weight: normal; cursor: pointer; }
++    .toggle-row { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 11px; color: var(--text); font-weight: normal; cursor: pointer; }
+     .toggle-row input[type="checkbox"] { width: auto; margin: 0; }
+-    .semi-badge { background: #dcfce7; color: #166534; border: 1px solid #86efac; padding: 4px 6px; border-radius: 4px; font-size: 10px; margin-top: 6px; }
++    .semi-badge { background: var(--semi-bg); color: var(--semi-text); border: 1px solid var(--semi-border); padding: 5px 7px; border-radius: 6px; font-size: 10px; margin-top: 6px; }
+     .panel { display: none; }
+     .panel.active { display: block; }
+-    button { width: 100%; padding: 8px; margin-top: 6px; cursor: pointer; font-weight: bold; font-size: 12px; border: none; color: #ffffff; border-radius: 4px; }
++    button { width: 100%; padding: 8px; margin-top: 6px; cursor: pointer; font-weight: 600; font-size: 12px; border: none; color: #ffffff; border-radius: 6px; }
+     button:disabled { opacity: 0.55; cursor: not-allowed; }
+-    .blue { background: #2563eb; }
++    .blue { background: linear-gradient(135deg, #4f46e5, #2563eb); }
+     .green { background: #059669; }
+     .amber { background: #d97706; }
+     .red { background: #dc2626; }
+     .gray { background: #475569; }
+-    #snapshotBar { font-size: 10px; color: #334155; background: #eff6ff; border: 1px solid #bfdbfe; padding: 5px 6px; border-radius: 4px; margin-bottom: 8px; }
+-    #status { margin-top: 6px; font-size: 11px; color: #111827; background: #f9fafb; padding: 6px; border: 1px solid #e5e7eb; border-radius: 4px; }
+-    #liveMonitor { margin-top: 8px; padding: 8px; background: #0f172a; color: #e2e8f0; border-radius: 6px; font-size: 11px; }
++    .bridge-box { display:flex; justify-content:space-between; align-items:center; font-size:11px; margin-bottom:6px; padding:5px 7px; background:var(--bridge-bg); border:1px solid var(--border); border-radius:6px; }
++    #snapshotBar { font-size: 10px; color: var(--snap-text); background: var(--snap-bg); border: 1px solid var(--snap-border); padding: 6px 8px; border-radius: 6px; margin-bottom: 8px; }
++    #status { margin-top: 6px; font-size: 11px; color: var(--text); background: var(--status-bg); padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; }
++    #qaBankList { max-height:130px; overflow-y:auto; margin-top:6px; font-size:11px; border:1px solid var(--input-border); padding:4px; background:var(--input-bg); color:var(--text); border-radius:6px; }
++    #liveMonitor { margin-top: 8px; padding: 9px; background: #090d16; color: #e2e8f0; border: 1px solid #1e293b; border-radius: 8px; font-size: 11px; }
+     .mon-row { margin-top: 2px; word-break: break-word; }
+   </style>
+ </head>
+ <body>
++  <div class="app-header">
++    <div class="brand">
++      <img src="icons/icon32.png" alt="Autopilot" />
++      <span>Smart Job Autopilot</span>
++    </div>
++    <button id="themeToggleBtn" type="button" class="theme-btn" title="Switch to Night Mode" aria-label="Toggle Night Mode">
++      <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
++      <svg id="themeIconSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
++    </button>
++  </div>
+   <!-- UNIFIED TOP PORTAL SWITCHER -->
+   <div class="portal-bar" id="portalBar">
+     <div class="portal-tab active" data-portal="copilot" data-panel="portalActionPanel">Co-Pilot</div>
+@@ -48,6 +109,9 @@
+   <!-- LIVE SNAPSHOT STRIP FROM content.js -->
+   <div id="snapshotBar">
+     <strong>DOM Snapshot:</strong> <span id="snapSummary">Scanning current tab...</span>
++    <button id="snapshotSaveBtn" type="button" class="blue" style="margin-top:6px; padding:6px 8px; font-size:11px;">Snapshot &amp; Save Answered Questions</button>
++    <div id="snapshotSaveStatus" style="margin-top:5px; font-size:10px; line-height:1.35; display:none;"></div>
++    <div id="snapshotReviewBox" style="display:none; margin-top:6px; max-height:210px; overflow-y:auto; border:1px solid var(--border); border-radius:6px; padding:6px; background:var(--card-bg);"></div>
+   </div>
+ 
+   <!-- SHARED PERSISTENT PREFERENCES BAR (Applied across all portals; personal details remain in backend/profile_data.json) -->
+@@ -114,7 +178,7 @@
+       <span id="portalPanelTitle">Co-Pilot (Unified Engine)</span>
+       <span style="font-weight:normal; color:#64748b;">Uses SQLite + profile_data.json</span>
+     </div>
+-    <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; margin-bottom:6px; padding:4px 6px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:4px;">
++    <div class="bridge-box">
+       <span><strong>ChatGPT Bridge:</strong> <span id="chatgptConnBadge" style="font-weight:bold; color:#64748b;">Checking...</span></span>
+       <button id="checkChatgptBtn" class="gray" style="width:auto; margin:0; padding:2px 8px; font-size:10px;">Check</button>
+     </div>
+@@ -159,7 +223,7 @@
+     <input id="qaNewQ" placeholder="Question..." />
+     <input id="qaNewA" placeholder="Verified Answer..." />
+     <button id="qaAddBtn" class="blue">Save Q&amp;A Entry</button>
+-    <div id="qaBankList" style="max-height:130px; overflow-y:auto; margin-top:6px; font-size:11px; border:1px solid #cbd5e1; padding:4px; background:#fff;"></div>
++    <div id="qaBankList"></div>
+   </div>
+ 
+   <div id="status">Ready. Semi-Auto Mode ON. Ensure Chrome runs with --remote-debugging-port=9222.</div>
+@@ -195,6 +259,7 @@
+       <strong>Skipped:</strong> <span id="monSkipped">0</span>
+     </div>
+     <div id="monErrors" class="mon-row" style="margin-top:4px; color:#fb923c; font-weight:bold; display:none;"></div>
++    <div id="monDiagnostics" class="mon-row" style="margin-top:4px; padding:4px 6px; background:#1e293b; border-radius:4px; font-size:10px; color:#cbd5e1; display:none;"></div>
+     <div id="aiFieldSummary" class="mon-row" style="margin-top:4px; max-height:110px; overflow-y:auto; color:#e2e8f0;"></div>
+     <button id="debugCaptureBtn" class="gray" style="margin-top:6px; padding:5px; font-size:10px;">Debug: capture open pop-up / page</button>
+   </div>
+--- a/chrome-extension/popup.js
++++ b/chrome-extension/popup.js
+@@ -1,4 +1,29 @@
+ const API = "http://127.0.0.1:8765";
++
++function applyNightMode(enabled) {
++  const isDark = Boolean(enabled);
++  document.body.classList.toggle("dark", isDark);
++  const btn = document.getElementById("themeToggleBtn");
++  const moon = document.getElementById("themeIconMoon");
++  const sun = document.getElementById("themeIconSun");
++  if (moon) moon.style.display = isDark ? "none" : "block";
++  if (sun) sun.style.display = isDark ? "block" : "none";
++  if (btn) {
++    btn.title = isDark ? "Switch to Light Mode" : "Switch to Night Mode";
++    btn.setAttribute("aria-label", btn.title);
++  }
++}
++
++if (typeof chrome !== "undefined" && chrome.storage?.local) {
++  chrome.storage.local.get(["nightMode"], (res) => applyNightMode(Boolean(res?.nightMode)));
++}
++document.getElementById("themeToggleBtn")?.addEventListener("click", () => {
++  const next = !document.body.classList.contains("dark");
++  applyNightMode(next);
++  if (typeof chrome !== "undefined" && chrome.storage?.local) {
++    chrome.storage.local.set({ nightMode: next });
++  }
++});
+ const setStatus = (msg) => {
+   const el = document.getElementById("status");
+   if (el) el.innerText = msg;
+@@ -179,6 +204,150 @@
+   return tabs?.[0] || null;
+ }
+ 
++function isAiBridgeUrl(url = "") {
++  const u = (url || "").toLowerCase();
++  return u.includes("chatgpt.com") || u.includes("chat.openai.com") || u.includes("gemini.google.com");
++}
++
++function isInternalOrDashboardUrl(url = "") {
++  const u = (url || "").toLowerCase();
++  return (
++    !u ||
++    !/^https?:/i.test(u) ||
++    u.includes("127.0.0.1:8765") ||
++    u.includes("localhost:8765")
++  );
++}
++
++async function listEligibleApplicationTabs() {
++  const tabs = await chrome.tabs.query({ currentWindow: true });
++  return (tabs || []).filter(
++    (t) => t?.id && t?.url && !isInternalOrDashboardUrl(t.url) && !isAiBridgeUrl(t.url)
++  );
++}
++
++function emitDiagnosticEvent(payload) {
++  try {
++    fetch(`${API}/diagnostics/events`, {
++      method: "POST",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({ component: "extension", ...payload }),
++    }).catch(() => {});
++  } catch (_) {}
++}
++
++function _sendSnapshotMessage(tabId, payload, timeoutMs = 4000) {
++  return new Promise((resolve, reject) => {
++    let settled = false;
++    const timer = setTimeout(() => {
++      if (settled) return;
++      settled = true;
++      const err = new Error("Content script response timed out.");
++      err.code = "SNAPSHOT_TIMEOUT";
++      reject(err);
++    }, timeoutMs);
++    chrome.tabs.sendMessage(tabId, payload, (resp) => {
++      if (settled) return;
++      settled = true;
++      clearTimeout(timer);
++      if (chrome.runtime.lastError) {
++        const err = new Error(chrome.runtime.lastError.message || "Content script unreachable.");
++        err.code = "CONTENT_SCRIPT_MISSING";
++        reject(err);
++        return;
++      }
++      if (!resp || typeof resp !== "object") {
++        const err = new Error("Empty or malformed snapshot response.");
++        err.code = "INVALID_SNAPSHOT_RESPONSE";
++        reject(err);
++        return;
++      }
++      resolve(resp);
++    });
++  });
++}
++
++async function requestSnapshotWithHandshake(tab, snapshotId, correlationId) {
++  const payload = {
++    action: "GET_PAGE_SNAPSHOT",
++    snapshot_id: snapshotId,
++    correlation_id: correlationId,
++    expected_tab_id: tab.id,
++  };
++  const portal = detectPortalFromUrl(tab.url || "");
++  try {
++    const resp = await _sendSnapshotMessage(tab.id, payload, 4000);
++    if (resp.snapshot_id && resp.snapshot_id !== snapshotId) {
++      const err = new Error("Snapshot response correlation ID mismatch.");
++      err.code = "SNAPSHOT_CORRELATION_MISMATCH";
++      throw err;
++    }
++    return { snap: resp, csStatus: "CONNECTED", recovered: false };
++  } catch (firstErr) {
++    emitDiagnosticEvent({
++      snapshot_id: snapshotId,
++      correlation_id: correlationId,
++      feature: "snapshot",
++      event_name: "CONTENT_SCRIPT_UNAVAILABLE",
++      level: "WARNING",
++      portal,
++      tab_id: String(tab.id),
++      tab_url: tab.url || "",
++      step: "CONTENT_SCRIPT_HANDSHAKE",
++      status: "RETRYING",
++      error_code: firstErr.code || "CONTENT_SCRIPT_MISSING",
++      message: firstErr.message,
++      recovery_action: "Attempting safe content script reinjection via chrome.scripting.executeScript",
++    });
++
++    if (chrome.scripting?.executeScript) {
++      try {
++        await chrome.scripting.executeScript({
++          target: { tabId: tab.id, allFrames: true },
++          files: ["chat_turn.js", "content.js"],
++        });
++        const retryResp = await _sendSnapshotMessage(tab.id, payload, 4000);
++        emitDiagnosticEvent({
++          snapshot_id: snapshotId,
++          correlation_id: correlationId,
++          feature: "snapshot",
++          event_name: "CONTENT_SCRIPT_REINJECTED",
++          level: "SUCCESS",
++          portal,
++          tab_id: String(tab.id),
++          tab_url: tab.url || "",
++          step: "CONTENT_SCRIPT_HANDSHAKE",
++          status: "RECOVERED",
++          message: "Content script reinjected and snapshot handshake succeeded.",
++          recovery_action: "chrome.scripting.executeScript",
++          recovery_result: "SUCCESS",
++        });
++        return { snap: retryResp, csStatus: "REINJECTED", recovered: true };
++      } catch (retryErr) {
++        emitDiagnosticEvent({
++          snapshot_id: snapshotId,
++          correlation_id: correlationId,
++          feature: "snapshot",
++          event_name: "SNAPSHOT_HANDSHAKE_FAILED",
++          level: "ERROR",
++          portal,
++          tab_id: String(tab.id),
++          tab_url: tab.url || "",
++          step: "CONTENT_SCRIPT_HANDSHAKE",
++          status: "FAILED",
++          error_code: retryErr.code || "CONTENT_SCRIPT_UNAVAILABLE",
++          message: retryErr.message,
++          recovery_action: "chrome.scripting.executeScript",
++          recovery_result: "FAILED",
++          user_action_required: "Reload the portal tab and verify extension host permissions.",
++        });
++        throw retryErr;
++      }
++    }
++    throw firstErr;
++  }
++}
++
+ async function refreshPageSnapshot() {
+   const summaryEl = document.getElementById("snapSummary");
+   const badgeEl = document.getElementById("detectedPortalBadge");
+@@ -192,12 +361,24 @@
+       return;
+     }
+ 
++    if (isAiBridgeUrl(tab.url)) {
++      if (badgeEl) badgeEl.innerText = "AI BRIDGE";
++      if (summaryEl) summaryEl.innerText = `[${new URL(tab.url).hostname} | AI BRIDGE] Switch to your job application tab to scan.`;
++      return;
++    }
++
++    if (isInternalOrDashboardUrl(tab.url)) {
++      if (badgeEl) badgeEl.innerText = "CONTROL ROOM";
++      if (summaryEl) summaryEl.innerText = `[Control Room] Switch to your job application tab to scan.`;
++      return;
++    }
++
+     const detected = detectPortalFromUrl(tab.url);
+     if (badgeEl) badgeEl.innerText = `TAB: ${detected.toUpperCase()}`;
+ 
+     chrome.tabs.sendMessage(tab.id, { action: "GET_PAGE_SNAPSHOT" }, (snap) => {
+       if (chrome.runtime.lastError || !snap) {
+-        if (summaryEl) summaryEl.innerText = `[${new URL(tab.url).hostname} | ${detected.toUpperCase()}] Reload tab if extension just updated.`;
++        if (summaryEl) summaryEl.innerText = `[${new URL(tab.url).hostname} | ${detected.toUpperCase()}] Content script inactive; click Snapshot or reload tab.`;
+         return;
+       }
+       if (tab.id !== currentActiveTabId) return;
+@@ -315,6 +496,28 @@
+       }
+     }
+ 
++    const monDiagEl = document.getElementById("monDiagnostics");
++    if (monDiagEl) {
++      const d = s.diagnostics || null;
++      if (d && (Number(d.detected || 0) > 0 || Number(d.classified || 0) > 0)) {
++        const failedItems = Array.isArray(d.failed_details) ? d.failed_details : [];
++        const failedText = failedItems.length
++          ? `<div style="margin-top:2px; color:#fca5a5;">${failedItems.slice(0, 3).map(f => `[${f.detected_field_type || "field"}] ${(f.original_question || "").slice(0, 40)}: ${(f.failure_reason || "").slice(0, 60)}`).join("<br/>")}</div>`
++          : "";
++        const phoneItems = Array.isArray(d.phone_summary) ? d.phone_summary : [];
++        const phoneText = phoneItems.length
++          ? `<div style="margin-top:2px; color:#93c5fd;">${phoneItems.join("<br/>")}</div>`
++          : "";
++        monDiagEl.innerHTML =
++          `<strong>Diagnostics:</strong> det:${d.detected ?? 0} cls:${d.classified ?? 0} prof:${d.profile ?? 0} sql:${d.sqlite ?? 0} ai:${d.chatgpt ?? 0} rev:${d.review ?? 0} ok:${d.verified_ok ?? 0} fail:${d.failed ?? 0} skip:${d.skipped ?? 0}` +
++          phoneText +
++          failedText;
++        monDiagEl.style.display = "block";
++      } else {
++        monDiagEl.style.display = "none";
++      }
++    }
++
+     if (s.ai_bridge) updateChatgptBadge(s.ai_bridge);
+     const retryBtn = document.getElementById("retryPortalBtn");
+     if (retryBtn) {
+@@ -352,7 +555,16 @@
+       const row = document.createElement("div");
+       row.style.cssText = "border-bottom:1px solid #e5e7eb; padding:4px 0; display:flex; justify-content:space-between; gap:4px;";
+       const txt = document.createElement("div");
+-      txt.innerText = `${item.original_question} => ${item.answer} [${item.answer_source || "ai_generated"}]`;
++      const srcLabel = item.source === "manual_snapshot" ? "Manual Snapshot" : (item.answer_source || "ai_generated");
++      const metaBits = [
++        item.portal ? `Portal: ${item.portal}` : "",
++        item.control_type ? `Ctrl: ${item.control_type}` : "",
++        item.verification_status ? `Status: ${item.verification_status}` : "",
++        `Source: ${srcLabel}`,
++        `Used: ${item.usage_count ?? 1}`,
++      ].filter(Boolean).join(" | ");
++      const kwText = (item.keywords || []).slice(0, 5).join(", ");
++      txt.innerHTML = `<div><strong>${(item.original_question || "").replace(/</g, "&lt;")}</strong> =&gt; ${(item.answer || "").replace(/</g, "&lt;")}</div><div style="font-size:10px; color:#64748b;">${metaBits}${kwText ? ` | KW: ${kwText}` : ""}</div>`;
+       const delBtn = document.createElement("button");
+       delBtn.innerText = "X";
+       delBtn.className = "red";
+@@ -580,6 +792,319 @@
+   window.open(`${API}/export-csv`, "_blank");
+ });
+ 
++document.getElementById("snapshotSaveBtn")?.addEventListener("click", async () => {
++  const btn = document.getElementById("snapshotSaveBtn");
++  const statEl = document.getElementById("snapshotSaveStatus");
++  const reviewEl = document.getElementById("snapshotReviewBox");
++  if (!btn || btn.disabled) return;
++
++  const setBtnState = (label, disabled) => {
++    btn.innerText = label;
++    btn.disabled = disabled;
++  };
++  const esc = (s) =>
++    String(s ?? "")
++      .replace(/&/g, "&amp;")
++      .replace(/</g, "&lt;")
++      .replace(/>/g, "&gt;")
++      .replace(/"/g, "&quot;");
++
++  const badgeForStatus = (st) => {
++    if (st === "saved") return { label: "New", bg: "#dcfce7", color: "#166534" };
++    if (st === "alias_updated") return { label: "Alias", bg: "#dbeafe", color: "#1e40af" };
++    if (st === "duplicate_skipped") return { label: "Duplicate", bg: "#f3f4f6", color: "#4b5563" };
++    if (st === "protected_skipped") return { label: "Protected", bg: "#fee2e2", color: "#991b1b" };
++    if (st === "review_required") return { label: "Review", bg: "#fef3c7", color: "#92400e" };
++    return { label: "Unanswered", bg: "#f3f4f6", color: "#6b7280" };
++  };
++
++  setBtnState("Capturing...", true);
++  if (reviewEl) {
++    reviewEl.style.display = "none";
++    reviewEl.innerHTML = "";
++  }
++  const t0 = performance.now();
++  const correlationId = `corr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
++  let snapshotId = `snap_${Date.now()}`;
++  try {
++    let tab = await getActiveHttpTab();
++    if (!tab || !tab.id || !/^https?:/i.test(tab.url || "")) {
++      emitDiagnosticEvent({
++        snapshot_id: snapshotId,
++        correlation_id: correlationId,
++        feature: "snapshot",
++        event_name: "SNAPSHOT_NO_ACTIVE_TAB",
++        level: "ERROR",
++        step: "TAB_VALIDATION",
++        status: "FAILED",
++        error_code: "RESTRICTED_OR_MISSING_TAB",
++        message: "No HTTP job portal tab is active.",
++        user_action_required: "Open a supported job application tab and retry.",
++      });
++      throw new Error("Open a job portal tab first.");
++    }
++
++    if (isAiBridgeUrl(tab.url) || isInternalOrDashboardUrl(tab.url)) {
++      const eligibleTabs = await listEligibleApplicationTabs();
++      const activeRole = isAiBridgeUrl(tab.url) ? "AI Bridge (ChatGPT/Gemini)" : "Control Room";
++      if (eligibleTabs.length === 1) {
++        const chosen = eligibleTabs[0];
++        emitDiagnosticEvent({
++          snapshot_id: snapshotId,
++          correlation_id: correlationId,
++          feature: "snapshot",
++          event_name: "SNAPSHOT_TARGET_MISMATCH",
++          level: "WARNING",
++          portal: detectPortalFromUrl(chosen.url),
++          tab_id: String(chosen.id),
++          tab_url: chosen.url || "",
++          step: "TAB_VALIDATION",
++          status: "REROUTED",
++          error_code: "SNAPSHOT_TARGET_MISMATCH",
++          message: `Active tab was ${activeRole} (${tab.url}); safely rerouted to sole open application tab.`,
++          expected_value_safe: chosen.url || "",
++          actual_value_safe: tab.url || "",
++          recovery_action: "Selected sole open application tab in current window",
++          recovery_result: "SUCCESS",
++        });
++        tab = chosen;
++      } else {
++        emitDiagnosticEvent({
++          snapshot_id: snapshotId,
++          correlation_id: correlationId,
++          feature: "snapshot",
++          event_name: "SNAPSHOT_TARGET_MISMATCH",
++          level: "ERROR",
++          tab_id: String(tab.id),
++          tab_url: tab.url || "",
++          step: "TAB_VALIDATION",
++          status: "FAILED",
++          error_code: "SNAPSHOT_TARGET_MISMATCH",
++          message: `Active tab is ${activeRole}; ${eligibleTabs.length} eligible application tab(s) open.`,
++          actual_value_safe: tab.url || "",
++          user_action_required: "Switch to the exact job application tab you want to snapshot and retry.",
++        });
++        throw new Error(`Active tab is ${activeRole}. Switch to your job application tab and retry.`);
++      }
++    }
++
++    const portal = detectPortalFromUrl(tab.url);
++    snapshotId = `snap_${portal}_${Date.now()}`;
++    emitDiagnosticEvent({
++      snapshot_id: snapshotId,
++      correlation_id: correlationId,
++      feature: "snapshot",
++      event_name: "SNAPSHOT_REQUESTED",
++      level: "INFO",
++      portal,
++      tab_id: String(tab.id),
++      tab_url: tab.url || "",
++      step: "SNAPSHOT_REQUEST",
++      status: "STARTED",
++      message: `Initiated snapshot handshake on ${portal} tab.`,
++    });
++
++    const { snap, csStatus } = await requestSnapshotWithHandshake(tab, snapshotId, correlationId);
++    const captureMs = Math.round(performance.now() - t0);
++
++    setBtnState("Processing...", true);
++    _renderSnapSummary(snap, tab.url);
++
++    const fields = Array.isArray(snap.fields) ? snap.fields : [];
++    const answeredCount = fields.filter((f) => String(f.current_value || "").trim().length > 0).length;
++    emitDiagnosticEvent({
++      snapshot_id: snapshotId,
++      correlation_id: correlationId,
++      feature: "snapshot",
++      event_name: "SNAPSHOT_CAPTURED",
++      level: fields.length > 0 ? "SUCCESS" : "WARNING",
++      portal,
++      company: snap.company || "",
++      job_title: snap.job_title || snap.title || "",
++      tab_id: String(tab.id),
++      tab_url: snap.url || tab.url || "",
++      step: "DOM_EXTRACTION",
++      status: fields.length > 0 ? "CAPTURED" : "EMPTY",
++      message: `Captured ${fields.length} field(s) (${answeredCount} answered) in ${captureMs}ms.`,
++      snapshot_metrics: {
++        content_script_status: csStatus,
++        capture_duration_ms: captureMs,
++        questions_detected: fields.length,
++        answered_questions: answeredCount,
++        unanswered_questions: Math.max(0, fields.length - answeredCount),
++      },
++    });
++    const items = fields.map((f, idx) => ({
++      field_id: f.id || `field_${idx + 1}`,
++      question_id: f.question_id || f.id || `q_${idx + 1}`,
++      original_question: f.question_text || f.label || f.question || "",
++      answer: f.current_value || "",
++      current_value: f.current_value || "",
++      control_type: f.control_type || f.field_type || f.type || "short_text",
++      available_options: (f.options || []).map((o) => (typeof o === "string" ? o : (o.text || o.value || ""))),
++      required: Boolean(f.required),
++      hidden: Boolean(f.hidden),
++      disabled: Boolean(f.disabled),
++      committed: f.committed !== false,
++      dom_verified: true,
++    }));
++
++    const basePayload = {
++      snapshot_id: snapshotId,
++      portal,
++      company: snap.company || "",
++      job_title: snap.job_title || snap.title || "",
++      job_url: snap.url || tab.url || "",
++    };
++
++    const previewRes = await fetch(`${API}/knowledge/snapshot/preview`, {
++      method: "POST",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({ ...basePayload, items }),
++    });
++    if (!previewRes.ok) throw new Error(await previewRes.text());
++    const preview = await previewRes.json();
++    const previewResults = Array.isArray(preview.results) ? preview.results : [];
++    const pt = preview.totals || {};
++
++    if (!reviewEl) {
++      throw new Error("Review container missing.");
++    }
++
++    const eligibleCount = previewResults.filter(
++      (r) => r.status === "saved" || r.status === "alias_updated"
++    ).length;
++
++    const rowsHtml = previewResults
++      .map((r, idx) => {
++        const eligible = r.status === "saved" || r.status === "alias_updated";
++        const badge = badgeForStatus(r.status);
++        const orig = items[idx] || {};
++        const qText = r.question || orig.original_question || `Field ${idx + 1}`;
++        const ansText = r.answer || orig.answer || "(empty)";
++        return (
++          `<label style="display:flex; align-items:flex-start; gap:6px; padding:4px 0; border-bottom:1px solid var(--border); font-size:10px; font-weight:normal; margin-top:0; cursor:${eligible ? "pointer" : "not-allowed"}; opacity:${eligible ? "1" : "0.75"};">` +
++            `<input type="checkbox" class="snap-review-cb" data-idx="${idx}" ${eligible ? "checked" : "disabled"} style="width:auto; margin-top:2px;" />` +
++            `<div style="flex:1; min-width:0;">` +
++              `<div style="display:flex; align-items:center; justify-content:space-between; gap:4px;">` +
++                `<span style="font-weight:bold; word-break:break-word;">${esc(qText)}</span>` +
++                `<span style="flex-shrink:0; padding:1px 5px; border-radius:4px; font-size:9px; font-weight:bold; background:${badge.bg}; color:${badge.color};">${badge.label}</span>` +
++              `</div>` +
++              `<div style="color:var(--muted); margin-top:2px; word-break:break-word;">Ans: <strong>${esc(ansText)}</strong> · ${esc(orig.control_type || "short_text")}</div>` +
++              (r.reason && !eligible ? `<div style="color:var(--muted); font-size:9px;">${esc(r.reason)}</div>` : "") +
++            `</div>` +
++          `</label>`
++        );
++      })
++      .join("");
++
++    reviewEl.innerHTML =
++      `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; font-size:10px;">` +
++        `<strong>Review (${previewResults.length} detected, ${eligibleCount} eligible)</strong>` +
++        `<label style="display:inline-flex; align-items:center; gap:4px; margin:0; font-size:10px; font-weight:normal; cursor:pointer;">` +
++          `<input type="checkbox" id="snapshotSelectAll" ${eligibleCount > 0 ? "checked" : "disabled"} style="width:auto; margin:0;" /> Select all` +
++        `</label>` +
++      `</div>` +
++      (rowsHtml || `<div style="font-size:10px; color:var(--muted);">No fields detected on this page.</div>`) +
++      `<div style="display:flex; gap:6px; margin-top:6px;">` +
++        `<button id="snapshotConfirmSaveBtn" type="button" class="green" style="margin-top:0; padding:5px 8px; font-size:10px;" ${eligibleCount === 0 ? "disabled" : ""}>Save eligible (${eligibleCount})</button>` +
++        `<button id="snapshotCancelReviewBtn" type="button" class="gray" style="margin-top:0; padding:5px 8px; font-size:10px;">Cancel</button>` +
++      `</div>`;
++    reviewEl.style.display = "block";
++    setBtnState("Reviewing...", false);
++    setStatus(`Preview ready: ${eligibleCount} eligible, ${pt.duplicate_skipped ?? 0} dupes, ${pt.review_required ?? 0} review.`);
++
++    const selectAllCb = document.getElementById("snapshotSelectAll");
++    const confirmBtn = document.getElementById("snapshotConfirmSaveBtn");
++    const cancelBtn = document.getElementById("snapshotCancelReviewBtn");
++
++    const updateConfirmLabel = () => {
++      const checkedCount = reviewEl.querySelectorAll(".snap-review-cb:checked:not(:disabled)").length;
++      if (confirmBtn) {
++        confirmBtn.innerText = `Save eligible (${checkedCount})`;
++        confirmBtn.disabled = checkedCount === 0;
++      }
++    };
++
++    reviewEl.querySelectorAll(".snap-review-cb").forEach((cb) => {
++      cb.addEventListener("change", updateConfirmLabel);
++    });
++
++    selectAllCb?.addEventListener("change", () => {
++      const on = Boolean(selectAllCb.checked);
++      reviewEl.querySelectorAll(".snap-review-cb:not(:disabled)").forEach((cb) => {
++        cb.checked = on;
++      });
++      updateConfirmLabel();
++    });
++
++    cancelBtn?.addEventListener("click", () => {
++      reviewEl.style.display = "none";
++      reviewEl.innerHTML = "";
++      setBtnState("Snapshot & Save Answered Questions", false);
++      setStatus("Snapshot review cancelled.");
++    });
++
++    confirmBtn?.addEventListener("click", async () => {
++      const selectedItems = [];
++      reviewEl.querySelectorAll(".snap-review-cb:checked:not(:disabled)").forEach((cb) => {
++        const idx = Number(cb.getAttribute("data-idx"));
++        if (!Number.isNaN(idx) && items[idx]) {
++          selectedItems.push(items[idx]);
++        }
++      });
++      if (selectedItems.length === 0) return;
++
++      confirmBtn.disabled = true;
++      setBtnState("Saving...", true);
++      try {
++        const saveRes = await fetch(`${API}/knowledge/snapshot/batch`, {
++          method: "POST",
++          headers: { "Content-Type": "application/json" },
++          body: JSON.stringify({ ...basePayload, items: selectedItems }),
++        });
++        if (!saveRes.ok) throw new Error(await saveRes.text());
++        const data = await saveRes.json();
++        const t = data.totals || {};
++
++        reviewEl.style.display = "none";
++        reviewEl.innerHTML = "";
++        if (statEl) {
++          statEl.style.display = "block";
++          statEl.innerHTML =
++            `<strong>Snapshot complete:</strong><br/>` +
++            `- ${pt.detected ?? fields.length} fields detected<br/>` +
++            `- ${pt.answered ?? selectedItems.length} answered<br/>` +
++            `- ${t.saved ?? 0} new entries saved${t.alias_updated ? ` (+${t.alias_updated} alias updated)` : ""}<br/>` +
++            `- ${pt.duplicate_skipped ?? 0} duplicates skipped<br/>` +
++            `- ${pt.review_required ?? 0} needs review<br/>` +
++            `- ${pt.protected_skipped ?? 0} protected skipped | ${pt.unanswered_skipped ?? 0} unanswered skipped`;
++        }
++        setStatus(`Snapshot saved: ${t.saved ?? 0} new, ${pt.duplicate_skipped ?? 0} dupes, ${pt.review_required ?? 0} review.`);
++        setBtnState("Completed", true);
++        loadQABank();
++        setTimeout(() => setBtnState("Snapshot & Save Answered Questions", false), 1800);
++      } catch (saveErr) {
++        if (statEl) {
++          statEl.style.display = "block";
++          statEl.innerText = `Snapshot failed: ${saveErr.message}`;
++        }
++        setStatus("Snapshot failed: " + saveErr.message);
++        setBtnState("Failed", false);
++        setTimeout(() => setBtnState("Snapshot & Save Answered Questions", false), 2000);
++      }
++    });
++  } catch (err) {
++    if (statEl) {
++      statEl.style.display = "block";
++      statEl.innerText = `Snapshot failed: ${err.message}`;
++    }
++    setStatus("Snapshot failed: " + err.message);
++    setBtnState("Failed", false);
++    setTimeout(() => setBtnState("Snapshot & Save Answered Questions", false), 2000);
++  }
++});
++
+ document.getElementById("qaAddBtn")?.addEventListener("click", async () => {
+   const q = document.getElementById("qaNewQ").value.trim();
+   const a = document.getElementById("qaNewA").value.trim();

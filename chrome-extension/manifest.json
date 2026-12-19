@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Smart Job Autopilot (Waiter)",
+  "version": "3.0",
+  "description": "Unified Multi-Portal Side Panel with PageSnapshot scanner, shared preferences, Semi-Auto Submit gate, and Playwright CDP engine.",
+  "permissions": ["activeTab", "scripting", "storage", "sidePanel", "tabs"],
+  "host_permissions": ["http://localhost:8765/*", "http://127.0.0.1:8765/*", "<all_urls>"],
+  "background": {
+    "service_worker": "service_worker.js"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Open Smart Job Autopilot",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["chat_turn.js", "content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

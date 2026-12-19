@@ -1,0 +1,61 @@
+{
+  "default_outcomes": {
+    "applied_texts": [
+      "applied to",
+      "successfully applied",
+      "application submitted",
+      "application has been submitted",
+      "your application has been submitted",
+      "application sent",
+      "your application was sent",
+      "thank you for your response",
+      "thank you for applying",
+      "you have applied"
+    ],
+    "already_applied_texts": [
+      "already applied",
+      "you applied on"
+    ],
+    "external_redirect_texts": [
+      "apply on company site",
+      "continue on company website",
+      "external site"
+    ],
+    "login_wall_texts": [
+      "sign in to continue",
+      "log in to continue",
+      "login to apply",
+      "verify you are human",
+      "unusual activity",
+      "captcha"
+    ]
+  },
+  "portals": {
+    "naukri": {
+      "domains": ["naukri.com"],
+      "applied_texts": ["applied to", "successfully applied", "you have applied"],
+      "already_applied_texts": ["already applied"],
+      "external_redirect_texts": ["apply on company site"]
+    },
+    "linkedin": {
+      "domains": ["linkedin.com"],
+      "applied_texts": ["your application was sent", "application sent"],
+      "already_applied_texts": ["applied", "no longer accepting applications"]
+    },
+    "indeed": {
+      "domains": ["indeed.com", "smartapply.indeed.com"],
+      "applied_texts": ["your application has been submitted", "application submitted"],
+      "already_applied_texts": ["applied to this job"]
+    },
+    "instahire": {
+      "domains": ["instahyre.com", "instahire"],
+      "applied_texts": ["applied", "application submitted"],
+      "already_applied_texts": ["already applied"]
+    },
+    "hirist": {
+      "domains": ["hirist.com", "hirist.tech"],
+      "applied_texts": ["application submitted", "successfully applied"],
+      "already_applied_texts": ["already applied"]
+    }
+  }
+}

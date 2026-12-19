@@ -1,0 +1,31 @@
+# Python / Virtualenv
+backend/.venv/
+.venv/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local Databases, Logs & Runtime State
+backend/*.db
+backend/*.db-*
+backend/*.sqlite*
+backend/backups/
+backend/logs/
+logs/
+
+# Personal Candidate Data, Resumes & Secrets
+backend/profile_data.json
+backend/resumes/
+resumes/
+*.pdf
+.env
+.env.*
+
+# Archives & OS
+*.zip
+.DS_Store
+Thumbs.db

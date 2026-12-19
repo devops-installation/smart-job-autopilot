@@ -1,0 +1,197 @@
+import type {
+  ApplicationFieldResult,
+  ApplicationRecord,
+  BrowserHealthResponse,
+  CandidateFact,
+  DashboardResponse,
+  DiagnosticEvent,
+  DiagnosticRun,
+  DiagnosticsOverviewResponse,
+  EventItem,
+  PendingQuestion,
+  QAItem,
+  ResumeItem,
+  SnapshotDiagnostic,
+} from "../types";
+
+export const API_BASE =
+  (typeof window !== "undefined" && (window as any).__SJA_API_BASE__) ||
+  (import.meta as any).env?.VITE_API_BASE ||
+  "http://127.0.0.1:8765";
+export const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/dashboard";
+
+export function getAuthToken(): string {
+  try {
+    return sessionStorage.getItem("sja_access_token") || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAuthSession(accessToken: string, refreshToken: string) {
+  try {
+    if (accessToken) sessionStorage.setItem("sja_access_token", accessToken);
+    else sessionStorage.removeItem("sja_access_token");
+    if (refreshToken) sessionStorage.setItem("sja_refresh_token", refreshToken);
+    else sessionStorage.removeItem("sja_refresh_token");
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getAuthToken();
+  const authHdr: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { "Content-Type": "application/json", ...authHdr, ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(txt || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  register: (payload: { email: string; username: string; password: string; full_name?: string }) =>
+    req<{ status: string; user: any }>("/auth/register", { method: "POST", body: JSON.stringify(payload) }),
+  login: (payload: { identifier: string; password: string; device_name?: string }) =>
+    req<{ access_token: string; refresh_token: string; user: any }>("/auth/login", { method: "POST", body: JSON.stringify(payload) }),
+  logout: (refresh_token: string) =>
+    req<{ status: string }>("/auth/logout", { method: "POST", body: JSON.stringify({ refresh_token }) }),
+  getMe: () => req<{ user: any }>("/auth/me"),
+  getCopilotSessions: () => req<{ sessions: any[] }>("/api/v1/copilot/sessions"),
+  getDashboard: () => req<DashboardResponse>("/dashboard"),
+  getBrowserHealth: () => req<BrowserHealthResponse>("/browser/health"),
+  getStatus: () => req<Record<string, any>>("/status"),
+  getEvents: (limit = 60) => req<{ items: EventItem[] }>(`/events?limit=${limit}`),
+
+  getApplications: (params: { search?: string; stage?: string; portal?: string; limit?: number; offset?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.search) q.set("search", params.search);
+    if (params.stage && params.stage !== "ALL") q.set("stage", params.stage);
+    if (params.portal && params.portal !== "all") q.set("portal", params.portal);
+    q.set("limit", String(params.limit ?? 150));
+    q.set("offset", String(params.offset ?? 0));
+    return req<{ total: number; items: ApplicationRecord[] }>(`/applications?${q.toString()}`);
+  },
+  getApplicationDetail: (id: number) => req<ApplicationRecord>(`/applications/${id}`),
+  updateApplication: (id: number, body: { pipeline_stage?: string; notes?: string; resume_used?: string }) =>
+    req<ApplicationRecord>(`/applications/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  createApplication: (body: Partial<ApplicationRecord>) =>
+    req<ApplicationRecord>("/applications", { method: "POST", body: JSON.stringify(body) }),
+
+  getQA: (params: { search?: string; category?: string; answer_source?: string; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    q.set("limit", String(params.limit ?? 150));
+    if (params.search) q.set("search", params.search);
+    if (params.category && params.category !== "all") q.set("category", params.category);
+    if (params.answer_source && params.answer_source !== "all") q.set("answer_source", params.answer_source);
+    return req<{ items: QAItem[] }>(`/qa?${q.toString()}`);
+  },
+  addQA: (
+    question: string,
+    answer: string,
+    category = "custom_screening",
+    extra?: {
+      canonical_question?: string;
+      canonical_fact_key?: string;
+      keywords?: string[];
+      alternative_phrasings?: string[];
+      expected_answer_type?: string;
+      verification_status?: string;
+      confidence?: number;
+    }
+  ) =>
+    req<{ status: string }>("/qa", {
+      method: "POST",
+      body: JSON.stringify({ question, answer, category, ...(extra || {}) }),
+    }),
+  patchQA: (id: number, body: Partial<QAItem>) =>
+    req<QAItem>(`/qa/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteQA: (id: number) => req<{ status: string }>(`/qa/${id}`, { method: "DELETE" }),
+
+  getFacts: (category = "", search = "") => {
+    const q = new URLSearchParams();
+    if (category) q.set("category", category);
+    if (search) q.set("search", search);
+    return req<{ items: CandidateFact[] }>(`/knowledge/facts?${q.toString()}`);
+  },
+  upsertFact: (body: {
+    fact_key: string;
+    fact_value: string;
+    data_type?: string;
+    unit?: string;
+    category?: string;
+    verified?: boolean;
+    source?: string;
+    resolve_conflict?: boolean;
+  }) => req<CandidateFact>("/knowledge/facts", { method: "POST", body: JSON.stringify(body) }),
+  deleteFact: (factKey: string) =>
+    req<{ status: string }>(`/knowledge/facts/${encodeURIComponent(factKey)}`, { method: "DELETE" }),
+  syncFacts: () => req<{ imported: number; conflicts: Array<Record<string, any>> }>("/knowledge/facts/sync", { method: "POST" }),
+  importSkillFacts: () => req<{ imported: Array<Record<string, any>>; conflicts: Array<Record<string, any>> }>("/knowledge/facts/import-skill", { method: "POST" }),
+  getFieldResults: (limit = 50) => req<{ items: ApplicationFieldResult[] }>(`/knowledge/field-results?limit=${limit}`),
+
+  getPendingQuestions: () => req<{ items: PendingQuestion[] }>("/questions/pending?status=pending"),
+  resolvePendingQuestion: (id: number, answer: string, category = "custom_screening") =>
+    req<{ status: string }>(`/questions/pending/${id}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ answer, category }),
+    }),
+  dismissPendingQuestion: (id: number) =>
+    req<{ status: string }>(`/questions/pending/${id}`, { method: "DELETE" }),
+
+  getProfile: () => req<Record<string, any>>("/profile"),
+  saveProfile: (profile: Record<string, any>) =>
+    req<{ status: string }>("/profile", { method: "POST", body: JSON.stringify(profile) }),
+  getResumes: (jobTitle = "", jdText = "") => {
+    const q = new URLSearchParams();
+    if (jobTitle) q.set("job_title", jobTitle);
+    if (jdText) q.set("jd_text", jdText);
+    return req<{ items: ResumeItem[]; recommendation: Record<string, any> }>(`/resumes?${q.toString()}`);
+  },
+  getPortalsConfig: () => req<{ engine_config: Record<string, any>; portals: Record<string, any> }>("/portals/config"),
+  savePortalsConfig: (body: { engine_config?: Record<string, any>; portals?: Record<string, any> }) =>
+    req<{ status: string }>("/portals/config", { method: "POST", body: JSON.stringify(body) }),
+
+  fillActivePortal: (preferred_ai = "chatgpt", semi_auto = true) =>
+    req<Record<string, any>>("/portal/auto-fill", {
+      method: "POST",
+      body: JSON.stringify({ url: "", auto_click_next: false, use_chatgpt_fallback: true, preferred_ai, semi_auto }),
+    }),
+  startNaukriBatch: (body: Record<string, any>) =>
+    req<Record<string, any>>("/start-naukri", { method: "POST", body: JSON.stringify(body) }),
+  stopAllAutomation: () => req<{ status: string }>("/automation/stop", { method: "POST" }),
+
+  getDiagnosticsOverview: () => req<DiagnosticsOverviewResponse>("/diagnostics/overview"),
+  getDiagnosticsRuns: (limit = 30) => req<{ items: DiagnosticRun[] }>(`/diagnostics/runs?limit=${limit}`),
+  getDiagnosticsRunTimeline: (runId: string) =>
+    req<{ application_run_id: string; timeline: DiagnosticEvent[] }>(`/diagnostics/runs/${encodeURIComponent(runId)}`),
+  getDiagnosticsEvents: (params: {
+    level?: string;
+    component?: string;
+    portal?: string;
+    application_run_id?: string;
+    search?: string;
+    date_from?: string;
+    date_to?: string;
+    limit?: number;
+  } = {}) => {
+    const q = new URLSearchParams();
+    if (params.level && params.level !== "ALL") q.set("level", params.level);
+    if (params.component && params.component !== "all") q.set("component", params.component);
+    if (params.portal && params.portal !== "all") q.set("portal", params.portal);
+    if (params.application_run_id) q.set("application_run_id", params.application_run_id);
+    if (params.search) q.set("search", params.search);
+    if (params.date_from) q.set("date_from", params.date_from);
+    if (params.date_to) q.set("date_to", params.date_to);
+    q.set("limit", String(params.limit ?? 120));
+    return req<{ items: DiagnosticEvent[]; count: number }>(`/diagnostics/events?${q.toString()}`);
+  },
+  getDiagnosticsSnapshots: (limit = 30) =>
+    req<{ items: SnapshotDiagnostic[] }>(`/diagnostics/snapshots?limit=${limit}`),
+  exportDiagnosticsBundle: () => req<Record<string, any>>("/diagnostics/export"),
+  clearDiagnostics: () => req<{ status: string; deleted_events: number }>("/diagnostics/events", { method: "DELETE" }),
+};

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Shadow DOM Chat Flow | naukri.com</title>
+</head>
+<body>
+  <h1>Cloud Platform Engineer - Shadow Variant</h1>
+  <button id="apply-button" type="button">Apply</button>
+  <div id="bgInputs"></div>
+  <div id="shadowDrawerHost"></div>
+
+  <script>
+    const bg = document.getElementById("bgInputs");
+    for (let i = 1; i <= 40; i++) {
+      const inp = document.createElement("input");
+      inp.type = "text";
+      bg.appendChild(inp);
+    }
+
+    const host = document.getElementById("shadowDrawerHost");
+    const sr = host.attachShadow({ mode: "open" });
+
+    document.getElementById("apply-button").addEventListener("click", () => {
+      sr.innerHTML = `
+        <style>
+          .sd-drawer { position: fixed; top: 0; right: 0; width: 410px; height: 580px; background: #fff; border: 2px solid #94a3b8; z-index: 1600; padding: 14px; }
+          .sd-row { display: flex; gap: 8px; align-items: center; padding: 8px; border: 1px solid #cbd5e1; margin: 4px 0; cursor: pointer; }
+          .sd-box { width: 16px; height: 16px; border: 2px solid #475569; }
+          .sd-row.checked .sd-box { background: #2563eb; }
+        </style>
+        <div class="sd-drawer" role="dialog" aria-modal="true">
+          <div id="sdBody"></div>
+        </div>
+      `;
+      const sdBody = sr.getElementById("sdBody");
+      function renderShadowTurn(step) {
+        if (step === 1) {
+          sdBody.innerHTML = `
+            <p>Please confirm your preferred relocation city</p>
+            <div id="sdOpts">
+              <div class="sd-row"><span class="sd-box"></span><span>Hyderabad</span></div>
+              <div class="sd-row"><span class="sd-box"></span><span>Pune, Maharashtra</span></div>
+            </div>
+            <button id="sdSave" disabled>Save</button>
+          `;
+          const sdSave = sr.getElementById("sdSave");
+          sdBody.querySelectorAll(".sd-row").forEach((r) => {
+            r.addEventListener("click", () => {
+              r.classList.add("checked");
+              sdSave.disabled = false;
+            });
+          });
+          sdSave.addEventListener("click", () => {
+            if (!sdSave.disabled) renderShadowTurn(2);
+          });
+        } else {
+          sdBody.innerHTML = `<div>Applied to Shadow Platform Role!</div>`;
+        }
+      }
+      renderShadowTurn(1);
+    });
+  </script>
+</body>
+</html>

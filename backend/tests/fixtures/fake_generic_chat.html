@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Wizard Screening Pop-up | Careers</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 20px; }
+    .wizard-modal {
+      display: none;
+      position: fixed;
+      top: 40px;
+      left: 40px;
+      width: 480px;
+      height: 460px;
+      background: #fff;
+      border: 2px solid #1e293b;
+      z-index: 2000;
+      padding: 18px;
+    }
+    .choice-chip { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border: 1px solid #94a3b8; margin: 4px; cursor: pointer; }
+    .choice-chip.active { border-color: #059669; background: #ecfdf5; }
+  </style>
+</head>
+<body>
+  <h1>Site Reliability Engineer</h1>
+  <button id="startApply" type="button">Easy Apply</button>
+  <div id="pageNoise"></div>
+
+  <div class="wizard-modal" role="dialog" aria-modal="true">
+    <div id="wizardBody"></div>
+  </div>
+
+  <script>
+    const noise = document.getElementById("pageNoise");
+    for (let i = 0; i < 40; i++) {
+      const d = document.createElement("input");
+      noise.appendChild(d);
+    }
+
+    const modal = document.querySelector(".wizard-modal");
+    const body = document.getElementById("wizardBody");
+    let step = 0;
+
+    function showStep() {
+      step++;
+      if (step === 1) {
+        body.innerHTML = `
+          <h3>Notice availability for joining?</h3>
+          <div id="chips">
+            <div class="choice-chip" role="radio" aria-checked="false">Immediate</div>
+            <div class="choice-chip" role="radio" aria-checked="false">30 days</div>
+          </div>
+          <button id="wizNext" type="button" disabled>Continue</button>
+        `;
+        const next = document.getElementById("wizNext");
+        body.querySelectorAll(".choice-chip").forEach((c) => {
+          c.addEventListener("click", () => {
+            body.querySelectorAll(".choice-chip").forEach((p) => { p.classList.remove("active"); p.setAttribute("aria-checked", "false"); });
+            c.classList.add("active");
+            c.setAttribute("aria-checked", "true");
+            next.disabled = false;
+          });
+        });
+        next.addEventListener("click", () => showStep());
+      } else {
+        body.innerHTML = `<p>Your application has been submitted!</p>`;
+      }
+    }
+
+    document.getElementById("startApply").addEventListener("click", () => {
+      modal.style.display = "block";
+      step = 0;
+      showStep();
+    });
+  </script>
+</body>
+</html>
