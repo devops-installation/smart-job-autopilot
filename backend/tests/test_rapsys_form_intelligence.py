@@ -11,6 +11,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 import db
 from adapters.generic_adapter import GenericAdapter
+from engine.answer_formatter import format_fact_for_field
 from engine.models import AnswerDecision, NormalizedQuestion
 from engine.question_matcher import hybrid_match
 from resume_selector import select_resume_for_jd
@@ -116,6 +117,21 @@ class TestRapsysFormIntelligence(unittest.IsolatedAsyncioTestCase):
         )
         res_mkt = hybrid_match(q_mkt, facts_by_key={}, qa_rows=[], profile={})
         self.assertFalse(res_mkt.matched)
+
+        # Phone formatter: separate selector -> national; combined -> +918087577789
+        q_sep = NormalizedQuestion(
+            platform="generic", company="Rapsys", job_title="Cloud Engineer", job_description="",
+            question_id="phone", question_text="Phone", field_label="Phone", field_type="tel",
+            selector_metadata={"has_separate_country_selector": True, "country_code": "+91"},
+        )
+        self.assertEqual(format_fact_for_field("phone", "8087577789", q_sep).value, "8087577789")
+
+        q_comb = NormalizedQuestion(
+            platform="generic", company="Rapsys", job_title="Cloud Engineer", job_description="",
+            question_id="combinedPhone", question_text="Phone", field_label="Phone", field_type="tel",
+            selector_metadata={"has_separate_country_selector": False, "country_code": "+91"},
+        )
+        self.assertEqual(format_fact_for_field("phone", "8087577789", q_comb).value, "+918087577789")
 
     async def test_rapsys_phone_dob_idempotency_resume_and_consent(self) -> None:
         adapter = GenericAdapter()
