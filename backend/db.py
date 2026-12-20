@@ -1279,6 +1279,9 @@ def init_db() -> None:
         # SJA-004B Extension Session Lifecycle & Handoff Codes (additive, idempotent)
         from migrations.sja_004b_extension_sessions import apply_sja_004b_migration
         apply_sja_004b_migration(conn)
+        # SJA-004C2 Additive 9-Section Profile Expansion
+        from migrations.sja_004c_profile_expansion import apply_sja_004c_migration
+        apply_sja_004c_migration(conn)
         conn.commit()
 
 
