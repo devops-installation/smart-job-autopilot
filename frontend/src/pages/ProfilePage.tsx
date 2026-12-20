@@ -89,9 +89,9 @@ export function ProfilePage({ user }: { user?: any }) {
     no_work_authorization: false,
   });
 
-  async function loadAll() {
+  async function loadAll(preserveStatus = false) {
     setLoading(true);
-    setStatusMsg("");
+    if (!preserveStatus) setStatusMsg("");
     try {
       const [me, eduRes, empRes, skRes, ctRes, lgRes, rfRes, dcRes, obRes, cpRes] = await Promise.all([
         api.getCandidateMe(),
@@ -156,7 +156,7 @@ export function ProfilePage({ user }: { user?: any }) {
       await action();
       setSaveState("saved");
       setStatusMsg(okMsg);
-      await loadAll();
+      await loadAll(true);
     } catch (e: any) {
       setSaveState("error");
       setStatusMsg(e.message || "Save failed");
@@ -238,7 +238,7 @@ export function ProfilePage({ user }: { user?: any }) {
             {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved" : saveState === "error" ? "Error" : "Synced"}
           </span>
 
-          <button type="button" className="btn-secondary" onClick={loadAll} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <button type="button" className="btn-secondary" onClick={() => loadAll()} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <RefreshCw size={14} /> Refresh
           </button>
         </div>

@@ -1,0 +1,8 @@
+{
+  "TEST_BASE_URL": "http://127.0.0.1:5173",
+  "TEST_ACCOUNT_EMAIL": "sja.e2e.test@smartjobautopilot.local",
+  "TEST_ACCOUNT_USERNAME": "sja_e2e_test_account",
+  "TEST_ACCOUNT_USER_ID": "usr_d768b2d48b47",
+  "TEST_ACCOUNT_PERSISTENT": true,
+  "IS_AUTOMATED_TEST_ACCOUNT": true
+}
