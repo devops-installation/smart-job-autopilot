@@ -16,6 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { api } from "../services/api";
+import "../styles/profile.css";
 
 type SectionKey =
   | "personal"
@@ -208,16 +209,16 @@ export function ProfilePage({ user }: { user?: any }) {
           : { background: "#f1f5f9", color: "#475569", borderColor: "#e2e8f0" };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="sja-profile-wrap">
       {/* Profile Header */}
-      <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 16 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <div style={{ width: 52, height: 52, borderRadius: "50%", background: "#eff6ff", color: "#1d4ed8", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 18 }}>
+      <div className="card sja-profile-header">
+        <div className="sja-profile-identity">
+          <div className="sja-avatar">
             {displayName.slice(0, 2).toUpperCase()}
           </div>
           <div>
             <h2 style={{ margin: 0, fontSize: 20 }}>{displayName}</h2>
-            <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>
+            <div style={{ fontSize: 13, color: "var(--text-muted, #64748b)", marginTop: 2 }}>
               {profile.headline || "No professional headline set yet"}
             </div>
           </div>
@@ -259,34 +260,35 @@ export function ProfilePage({ user }: { user?: any }) {
         </div>
       )}
 
-      {/* Main 2-column Layout */}
-      <div style={{ display: "grid", gridTemplateColumns: "240px 1fr", gap: 16, alignItems: "start" }}>
+      {/* Main 2-column Responsive Layout */}
+      <div className="sja-profile-layout">
         {/* Left 9-Section Navigation */}
-        <nav className="card" style={{ padding: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+        <nav className="card sja-profile-nav" aria-label="Profile sections">
           {SECTIONS.map((s) => {
             const Icon = s.icon;
             const active = section === s.key;
+            const done =
+              s.key === "personal" ? Boolean(completion?.components?.personal)
+              : s.key === "profile_info" ? Boolean(completion?.components?.profile_info)
+              : s.key === "education" ? education.length > 0
+              : s.key === "experience" ? employment.length > 0
+              : s.key === "references" ? references.length > 0
+              : s.key === "documents" ? documents.length > 0
+              : s.key === "work_preferences" ? Boolean(completion?.components?.work_preferences)
+              : s.key === "links" ? links.length > 0
+              : eeoKeys.length > 0;
             return (
               <button
                 key={s.key}
                 type="button"
                 onClick={() => setSection(s.key)}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "9px 10px",
-                  borderRadius: 8,
-                  border: "none",
-                  cursor: "pointer",
-                  textAlign: "left",
-                  fontSize: 13,
-                  fontWeight: active ? 600 : 500,
-                  background: active ? "#eff6ff" : "transparent",
-                  color: active ? "#1d4ed8" : "#334155",
-                }}
+                className={`sja-nav-btn ${active ? "active" : ""}`}
+                aria-current={active ? "page" : undefined}
               >
-                <Icon size={15} /> {s.label}
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  <Icon size={15} /> {s.label}
+                </span>
+                <span className={`sja-nav-dot ${done ? "done" : "empty"}`} title={done ? "Completed" : "Optional / Incomplete"} />
               </button>
             );
           })}
@@ -592,7 +594,11 @@ export function ProfilePage({ user }: { user?: any }) {
                   type="button"
                   className="btn-secondary"
                   disabled={saveState === "saving"}
-                  onClick={() => runSave(() => api.deleteDemographics(), "All demographic declarations cleared.")}
+                  onClick={() => {
+                    if (window.confirm("Clear all optional demographic declarations? This cannot be undone.")) {
+                      runSave(() => api.deleteDemographics(), "All demographic declarations cleared.");
+                    }
+                  }}
                 >
                   Withdraw &amp; Clear All Demographics
                 </button>
