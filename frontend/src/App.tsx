@@ -51,9 +51,9 @@ export function App() {
     try {
       const [ob, tr] = await Promise.all([api.getOnboarding(), api.getTrialStatus()]);
       setTrialInfo(tr);
-      if (ob?.onboarding_status !== "COMPLETED") {
+      if (ob?.onboarding_status === "NOT_STARTED" && tr?.trial_status === "NOT_STARTED") {
         setActiveTab("onboarding");
-      } else if (tr?.trial_status === "NOT_STARTED") {
+      } else if (tr?.trial_status === "NOT_STARTED" && ob?.onboarding_status === "COMPLETED") {
         setActiveTab("trial");
       } else {
         setActiveTab("overview");
