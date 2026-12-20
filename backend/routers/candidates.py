@@ -281,6 +281,13 @@ def add_address(req: AddressRequest, user=Depends(get_current_user)):
     return _handle(lambda: _profile_svc.add_address(user["user_id"], **req.model_dump()))
 
 
+@router.put("/addresses/primary")
+def upsert_primary_address(req: AddressRequest, user=Depends(get_current_user)):
+    data = req.model_dump()
+    data.pop("is_primary", None)
+    return _handle(lambda: _profile_svc.upsert_primary_address(user["user_id"], **data))
+
+
 @router.put("/work-authorization")
 def upsert_work_auth(req: WorkAuthRequest, user=Depends(get_current_user)):
     return _handle(lambda: _profile_svc.upsert_work_authorization(user["user_id"], **req.model_dump()))

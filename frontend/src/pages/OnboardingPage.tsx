@@ -76,7 +76,19 @@ export const OnboardingPage: React.FC<{ user: any; onConfirmed?: () => void }> =
       ]);
       setProfile(me.profile || {});
       setContacts(me.contacts || []);
-      setAddresses(me.addresses || []);
+      const addrList = me.addresses || [];
+      setAddresses(addrList);
+      const primaryAddr = addrList.find((a: any) => a.is_primary) || addrList[0];
+      if (primaryAddr) {
+        setAddrForm({
+          address_type: primaryAddr.address_type || "current",
+          address_line_1: primaryAddr.address_line_1 || "",
+          city: primaryAddr.city || "",
+          state: primaryAddr.state || "",
+          country: primaryAddr.country || "India",
+          postal_code: primaryAddr.postal_code || "",
+        });
+      }
       setPassports(me.passports || []);
       setVisas(me.visas || []);
       setWorkAuths(me.work_authorizations || []);
@@ -120,12 +132,30 @@ export const OnboardingPage: React.FC<{ user: any; onConfirmed?: () => void }> =
     loadAll();
   }, [user?.user_id]);
 
+  async function persistContactAddress() {
+    const hasAny =
+      addrForm.address_line_1.trim() ||
+      addrForm.city.trim() ||
+      addrForm.state.trim() ||
+      addrForm.postal_code.trim() ||
+      addresses.length > 0;
+    if (!hasAny) return;
+    const savedAddr = await api.upsertPrimaryAddress(addrForm);
+    setAddresses((prev) => {
+      const others = prev.filter((a) => !a.is_primary && a.address_id !== savedAddr.address_id);
+      return [savedAddr, ...others];
+    });
+  }
+
   async function saveDraft(nextStep = step, markDone?: number) {
     setSaving(true);
     setMsg("");
     setErr("");
     const done = markDone ? Array.from(new Set([...completedSteps, markDone])) : completedSteps;
     try {
+      if (step === 2) {
+        await persistContactAddress();
+      }
       const saved = await api.saveOnboarding({
         current_step: nextStep,
         completed_steps: done,
@@ -138,6 +168,30 @@ export const OnboardingPage: React.FC<{ user: any; onConfirmed?: () => void }> =
       setMsg("Draft saved.");
     } catch (e: any) {
       setErr(e?.message || "Could not save draft.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveContactAndNext() {
+    setSaving(true);
+    setMsg("");
+    setErr("");
+    try {
+      await persistContactAddress();
+      const done = Array.from(new Set([...completedSteps, 2]));
+      const saved = await api.saveOnboarding({
+        current_step: 3,
+        completed_steps: done,
+        optional_steps: [6, 8],
+        onboarding_status: status === "COMPLETED" ? "COMPLETED" : "IN_PROGRESS",
+        eeo_declarations: eeo,
+      });
+      setCompletedSteps(saved.completed_steps || done);
+      setStep(saved.current_step || 3);
+      setMsg("Contact & address saved.");
+    } catch (e: any) {
+      setErr(e?.message || "Failed to save contact & address.");
     } finally {
       setSaving(false);
     }
@@ -289,8 +343,10 @@ export const OnboardingPage: React.FC<{ user: any; onConfirmed?: () => void }> =
               <div><label style={lbl}>Country</label><input style={inp} value={addrForm.country} onChange={(e) => setAddrForm({ ...addrForm, country: e.target.value })} /></div>
               <div><label style={lbl}>Postal Code</label><input style={inp} value={addrForm.postal_code} onChange={(e) => setAddrForm({ ...addrForm, postal_code: e.target.value })} /></div>
             </div>
-            <button style={{ ...btnGhost, marginTop: 10 }} onClick={async () => { await api.addAddress({ ...addrForm, is_primary: true }); setAddresses((await api.getCandidateMe()).addresses || []); setMsg("Address added."); }}>+ Add Address</button>
-            {addresses.map((a) => <div key={a.address_id} style={{ fontSize: 13, marginTop: 8, padding: 8, background: "#f8fafc", borderRadius: 6 }}>{a.address_line_1}, {a.city}, {a.state}, {a.country} {a.postal_code}</div>)}
+            <div style={{ marginTop: 16, display: "flex", gap: 8 }}>
+              <button style={btnGhost} onClick={() => saveDraft(1)} disabled={saving}>Back</button>
+              <button style={btnPrimary} onClick={saveContactAndNext} disabled={saving}>{saving ? "Saving..." : "Save & Next"}</button>
+            </div>
           </div>
         )}
 

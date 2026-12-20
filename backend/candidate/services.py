@@ -538,6 +538,65 @@ class CandidateProfileService:
         cid = self.identity.require_candidate_id(user_id)
         return self.repo.fetch_all("SELECT * FROM candidate_addresses WHERE candidate_id = ? ORDER BY is_primary DESC, address_type", (cid,))
 
+    def upsert_primary_address(
+        self,
+        user_id: str,
+        *,
+        address_type: str = "current",
+        address_line_1: str = "",
+        address_line_2: str = "",
+        city: str = "",
+        state: str = "",
+        postal_code: str = "",
+        country: str = "",
+        is_current: bool = True,
+        source_type: str = "candidate_input",
+    ) -> dict[str, Any]:
+        cid = self.identity.get_or_create_profile(user_id)["candidate_id"]
+        atype = (address_type or "current").strip().lower()
+        if atype not in ADDRESS_TYPES:
+            raise CandidateValidationError(f"Invalid address_type: '{address_type}'")
+        c_norm = ""
+        if country.strip():
+            cres = normalize_country(country)
+            c_norm = cres.normalized_value or country.strip()
+        now = now_iso()
+        with self.repo.transaction() as conn:
+            existing = conn.execute(
+                "SELECT address_id FROM candidate_addresses WHERE candidate_id = ? AND is_primary = 1 ORDER BY updated_at DESC LIMIT 1",
+                (cid,),
+            ).fetchone()
+            if existing:
+                aid = existing["address_id"]
+                conn.execute(
+                    """
+                    UPDATE candidate_addresses
+                    SET address_type = ?, address_line_1 = ?, address_line_2 = ?,
+                        city = ?, state = ?, country = ?, postal_code = ?,
+                        is_primary = 1, is_current = ?, updated_at = ?
+                    WHERE address_id = ? AND candidate_id = ?
+                    """,
+                    (
+                        atype, normalize_text(address_line_1), normalize_text(address_line_2),
+                        normalize_text(city), normalize_text(state), c_norm, normalize_text(postal_code),
+                        1 if is_current else 0, now, aid, cid,
+                    ),
+                )
+                return dict(conn.execute("SELECT * FROM candidate_addresses WHERE address_id = ?", (aid,)).fetchone())
+        return self.add_address(
+            user_id,
+            address_type=atype,
+            address_line_1=address_line_1,
+            address_line_2=address_line_2,
+            city=city,
+            state=state,
+            postal_code=postal_code,
+            country=country,
+            is_current=is_current,
+            is_primary=True,
+            source_type=source_type,
+        )
+
     def upsert_passport(
         self,
         user_id: str,

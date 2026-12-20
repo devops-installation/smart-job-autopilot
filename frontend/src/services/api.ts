@@ -130,6 +130,8 @@ export const api = {
     req<any>("/api/candidates/me/contacts", { method: "POST", body: JSON.stringify(body) }),
   addAddress: (body: Record<string, any>) =>
     req<any>("/api/candidates/me/addresses", { method: "POST", body: JSON.stringify(body) }),
+  upsertPrimaryAddress: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/addresses/primary", { method: "PUT", body: JSON.stringify(body) }),
   getEducation: () => req<{ items: any[] }>("/api/candidates/me/education"),
   addEducation: (body: Record<string, any>) =>
     req<any>("/api/candidates/me/education", { method: "POST", body: JSON.stringify(body) }),
