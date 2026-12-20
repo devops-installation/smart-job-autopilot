@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Activity, AlertTriangle, BookOpen, Briefcase, ClipboardList, LayoutDashboard, LogOut, Sparkles, UserCheck, Wifi, WifiOff } from "lucide-react";
+import { Activity, AlertTriangle, BookOpen, Briefcase, Chrome, ClipboardList, LayoutDashboard, LogOut, Sparkles, UserCheck, Wifi, WifiOff } from "lucide-react";
 import { ApplicationDrawer } from "./components/ApplicationDrawer";
 import { ApplicationsPage } from "./pages/ApplicationsPage";
 import { AuthPage } from "./pages/AuthPage";
 import { AutomationPage } from "./pages/AutomationPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DiagnosticsPage } from "./pages/DiagnosticsPage";
+import { ExtensionSetupPage } from "./pages/ExtensionSetupPage";
 import { KnowledgeBasePage } from "./pages/KnowledgeBasePage";
 import { LandingPage } from "./pages/LandingPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
@@ -177,6 +178,9 @@ export function App() {
         <button className={`nav-item ${activeTab === "trial" ? "active" : ""}`} onClick={() => setActiveTab("trial")}>
           <Sparkles size={17} /> 7-Day Trial
         </button>
+        <button className={`nav-item ${activeTab === "extension" ? "active" : ""}`} onClick={() => setActiveTab("extension")}>
+          <Chrome size={17} /> Chrome Extension
+        </button>
         <button className={`nav-item ${activeTab === "applications" ? "active" : ""}`} onClick={() => setActiveTab("applications")}>
           <Briefcase size={17} /> Applications CRM
         </button>
@@ -263,6 +267,7 @@ export function App() {
               onTrialUpdated={(tr) => setTrialInfo(tr)}
             />
           )}
+          {activeTab === "extension" && <ExtensionSetupPage user={authUser} />}
           {activeTab === "applications" && (
             <ApplicationsPage onSelectApp={setSelectedAppId} refreshSignal={refreshSignal} onMutated={triggerRefresh} />
           )}

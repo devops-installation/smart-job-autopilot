@@ -2,6 +2,70 @@ const API = (typeof localStorage !== "undefined" && localStorage.getItem("sja_ba
 const ENABLE_MANUAL_QA_UI = false;
 let _extAccessToken = "";
 
+function setExtConnUI(connected, labelText) {
+  const badge = document.getElementById("extConnBadge");
+  const info = document.getElementById("extConnInfo");
+  const connControls = document.getElementById("extConnectControls");
+  const discBtn = document.getElementById("extDisconnectBtn");
+  if (badge) {
+    badge.textContent = connected ? "CONNECTED" : "Not Connected";
+    badge.style.color = connected ? "#16a34a" : "var(--muted)";
+  }
+  if (info) info.textContent = labelText || (connected ? "Connected to Smart Job Autopilot." : "Paste a one-time code from the Dashboard → Chrome Extension page.");
+  if (connControls) connControls.style.display = connected ? "none" : "block";
+  if (discBtn) discBtn.style.display = connected ? "block" : "none";
+}
+
+async function initExtensionConnection() {
+  if (typeof chrome === "undefined" || !chrome.storage?.local) return;
+  const stored = await chrome.storage.local.get(["sja_extension_token", "sja_extension_email"]);
+  if (stored?.sja_extension_token) {
+    _extAccessToken = stored.sja_extension_token;
+    try {
+      const res = await fetch(`${API}/api/extension/me`, { headers: getAuthHeaders() });
+      if (res.ok) {
+        const me = await res.json();
+        setExtConnUI(true, `Connected as ${me.full_name || me.email} (${me.email})`);
+      } else {
+        _extAccessToken = "";
+        await chrome.storage.local.remove(["sja_extension_token", "sja_extension_email"]);
+        setExtConnUI(false, "Session expired or disconnected. Reconnect from Dashboard.");
+      }
+    } catch {
+      setExtConnUI(false, "Backend offline at " + API);
+    }
+  }
+  document.getElementById("extConnectBtn")?.addEventListener("click", async () => {
+    const inp = document.getElementById("extHandoffInput");
+    const code = (inp?.value || "").trim();
+    if (!code) return;
+    try {
+      const res = await fetch(`${API}/api/extension/connect/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ handoff_code: code, browser_info: "Chrome Extension Side Panel" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
+      _extAccessToken = data.extension_token;
+      await chrome.storage.local.set({ sja_extension_token: _extAccessToken, sja_extension_email: data.user?.email || "" });
+      if (inp) inp.value = "";
+      setExtConnUI(true, `Connected as ${data.user?.full_name || data.user?.email} (${data.user?.email})`);
+    } catch (err) {
+      setExtConnUI(false, `Connection failed: ${err?.message || err}`);
+    }
+  });
+  document.getElementById("extDisconnectBtn")?.addEventListener("click", async () => {
+    _extAccessToken = "";
+    await chrome.storage.local.remove(["sja_extension_token", "sja_extension_email"]);
+    setExtConnUI(false, "Disconnected locally. Revoke in Dashboard if needed.");
+  });
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("DOMContentLoaded", () => { initExtensionConnection().catch(() => {}); });
+}
+
 function getAuthHeaders(extra = {}) {
   const h = { "Content-Type": "application/json", ...extra };
   if (_extAccessToken) h["Authorization"] = `Bearer ${_extAccessToken}`;

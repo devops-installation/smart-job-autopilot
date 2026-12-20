@@ -54,6 +54,7 @@ app.add_middleware(
 from routers import auth as auth_router
 from routers import candidates as candidates_router
 from routers import copilot as copilot_router
+from routers import extension as extension_router
 from routers import trial as trial_router
 
 app.include_router(dashboard.router)
@@ -63,6 +64,7 @@ app.include_router(diagnostics.router)
 app.include_router(auth_router.router)
 app.include_router(candidates_router.router)
 app.include_router(copilot_router.router)
+app.include_router(extension_router.router)
 app.include_router(trial_router.router)
 
 

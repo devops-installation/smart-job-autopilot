@@ -96,6 +96,18 @@
       <svg id="themeIconSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
     </button>
   </div>
+  <div class="card" id="extAccountCard">
+    <div class="section-title">
+      <span>Account Connection</span>
+      <span id="extConnBadge" style="font-size:10px;color:var(--muted);">Not Connected</span>
+    </div>
+    <div id="extConnInfo" style="font-size:11px;color:var(--muted);margin-bottom:4px;">Paste a one-time code from the Dashboard → Chrome Extension page.</div>
+    <div id="extConnectControls">
+      <input id="extHandoffInput" type="password" placeholder="Paste single-use handoff code..." />
+      <button id="extConnectBtn" class="blue" type="button">Connect Account</button>
+    </div>
+    <button id="extDisconnectBtn" class="red" type="button" style="display:none;">Disconnect Account</button>
+  </div>
   <!-- UNIFIED TOP PORTAL SWITCHER -->
   <div class="portal-bar" id="portalBar">
     <div class="portal-tab active" data-portal="copilot" data-panel="portalActionPanel">Co-Pilot</div>

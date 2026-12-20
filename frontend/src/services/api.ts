@@ -122,6 +122,10 @@ export const api = {
   confirmOnboarding: () => req<any>("/api/candidates/me/onboarding/confirm", { method: "POST" }),
   getTrialStatus: () => req<any>("/api/trial/status"),
   activateTrial: () => req<any>("/api/trial/activate", { method: "POST" }),
+  getExtensionStatus: () => req<any>("/api/extension/status"),
+  requestExtensionConnect: () => req<any>("/api/extension/connect/request", { method: "POST" }),
+  disconnectExtension: (session_id?: string) =>
+    req<any>("/api/extension/disconnect", { method: "POST", body: JSON.stringify(session_id ? { session_id } : {}) }),
   addContact: (body: { contact_type: string; contact_value: string; is_primary?: boolean; country_code?: string }) =>
     req<any>("/api/candidates/me/contacts", { method: "POST", body: JSON.stringify(body) }),
   addAddress: (body: Record<string, any>) =>
