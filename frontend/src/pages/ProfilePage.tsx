@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -46,6 +46,9 @@ export function ProfilePage({ user }: { user?: any }) {
   const [loading, setLoading] = useState(true);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [statusMsg, setStatusMsg] = useState("");
+  const hydratedRef = useRef(false);
+  const autosaveTimerRef = useRef<number | null>(null);
+  const saveSeqRef = useRef(0);
 
   const [profile, setProfile] = useState<any>({});
   const [contacts, setContacts] = useState<any[]>([]);
@@ -138,6 +141,7 @@ export function ProfilePage({ user }: { user?: any }) {
       setDocuments(dcRes?.items || []);
       setOnboarding(obRes || {});
       setCompletion(cpRes || null);
+      hydratedRef.current = true;
     } catch (e: any) {
       setStatusMsg(e.message || "Failed to load profile from backend");
       setSaveState("error");
@@ -149,6 +153,38 @@ export function ProfilePage({ user }: { user?: any }) {
   useEffect(() => {
     loadAll();
   }, []);
+
+  // Debounced autosave (800ms) with monotonic sequence guard for extended profile fields
+  useEffect(() => {
+    if (!hydratedRef.current || loading) return;
+    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+    const seq = ++saveSeqRef.current;
+    autosaveTimerRef.current = window.setTimeout(async () => {
+      setSaveState("saving");
+      try {
+        await api.updateExtendedProfile({
+          timezone,
+          include_photo_in_applications: includePhoto,
+          headline,
+          about_you: aboutYou,
+          send_cover_letter: sendCoverLetter,
+          cover_letter_template: coverLetterTemplate,
+        });
+        if (seq === saveSeqRef.current) {
+          setSaveState("saved");
+          setStatusMsg("Profile changes autosaved.");
+        }
+      } catch (e: any) {
+        if (seq === saveSeqRef.current) {
+          setSaveState("error");
+          setStatusMsg(e.message || "Autosave failed");
+        }
+      }
+    }, 800);
+    return () => {
+      if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+    };
+  }, [headline, aboutYou, timezone, includePhoto, sendCoverLetter, coverLetterTemplate]);
 
   async function runSave(action: () => Promise<any>, okMsg: string) {
     setSaveState("saving");
@@ -457,7 +493,7 @@ export function ProfilePage({ user }: { user?: any }) {
                 <input value={newEmp.company_name} onChange={(e) => setNewEmp({ ...newEmp, company_name: e.target.value })} placeholder="Company" style={{ padding: 7, borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 13 }} />
                 <input value={newEmp.location} onChange={(e) => setNewEmp({ ...newEmp, location: e.target.value })} placeholder="Location" style={{ padding: 7, borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 13 }} />
                 <input value={newEmp.start_year} onChange={(e) => setNewEmp({ ...newEmp, start_year: e.target.value })} placeholder="Start year" style={{ padding: 7, borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 13 }} />
-                <button type="button" className="btn-primary" onClick={() => newEmp.company_name.trim() && runSave(() => api.addEmployment(newEmp).then(() => setNewEmp({ job_title: "", company_name: "", location: "", start_year: "" })), "Employment record added.")}>Add</button>
+                <button type="button" className="btn-primary" onClick={() => newEmp.company_name.trim() && runSave(() => api.addEmployment({ ...newEmp, start_date: newEmp.start_year ? `${newEmp.start_year}-01` : "" }).then(() => setNewEmp({ job_title: "", company_name: "", location: "", start_year: "" })), "Employment record added.")}>Add</button>
               </div>
             </div>
           ) : section === "references" ? (
