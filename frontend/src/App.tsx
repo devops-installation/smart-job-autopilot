@@ -10,6 +10,7 @@ import { ExtensionSetupPage } from "./pages/ExtensionSetupPage";
 import { KnowledgeBasePage } from "./pages/KnowledgeBasePage";
 import { LandingPage } from "./pages/LandingPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
+import { ProfilePage } from "./pages/ProfilePage";
 import { ProfileResumesPage } from "./pages/ProfileResumesPage";
 import { TrialActivationPage } from "./pages/TrialActivationPage";
 import { api, clearAuthSession, getAuthToken, getRefreshToken, WS_URL } from "./services/api";
@@ -172,6 +173,9 @@ export function App() {
         <button className={`nav-item ${activeTab === "overview" ? "active" : ""}`} onClick={() => setActiveTab("overview")}>
           <LayoutDashboard size={17} /> Dashboard
         </button>
+        <button className={`nav-item ${activeTab === "my-profile" ? "active" : ""}`} onClick={() => setActiveTab("my-profile")}>
+          <UserCheck size={17} /> My Profile
+        </button>
         <button className={`nav-item ${activeTab === "onboarding" ? "active" : ""}`} onClick={() => setActiveTab("onboarding")}>
           <ClipboardList size={17} /> Onboarding
         </button>
@@ -249,6 +253,7 @@ export function App() {
           {activeTab === "overview" && (
             <DashboardPage data={dashboard} onSelectApp={setSelectedAppId} onNavigate={setActiveTab} />
           )}
+          {activeTab === "my-profile" && <ProfilePage user={authUser} />}
           {activeTab === "onboarding" && (
             <OnboardingPage
               user={authUser}

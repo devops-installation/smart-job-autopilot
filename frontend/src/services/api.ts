@@ -185,6 +185,44 @@ export const api = {
     fd.append("replace_primary", String(replace_primary));
     return req<any>("/api/candidates/me/documents/upload", { method: "POST", body: fd });
   },
+  // SJA-004C2 Extended 9-Section Profile APIs
+  updateExtendedProfile: (body: {
+    timezone?: string;
+    profile_photo_ref?: string;
+    include_photo_in_applications?: boolean;
+    headline?: string;
+    about_you?: string;
+    send_cover_letter?: boolean;
+    cover_letter_template?: string;
+  }) => req<any>("/api/candidates/me/extended", { method: "PUT", body: JSON.stringify(body) }),
+  updateContact: (contactId: string, body: { contact_value?: string; link_label?: string; is_primary?: boolean }) =>
+    req<any>(`/api/candidates/me/contacts/${encodeURIComponent(contactId)}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteContact: (contactId: string) =>
+    req<any>(`/api/candidates/me/contacts/${encodeURIComponent(contactId)}`, { method: "DELETE" }),
+  getReferences: () => req<{ items: any[] }>("/api/candidates/me/references"),
+  addReference: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/references", { method: "POST", body: JSON.stringify(body) }),
+  updateReference: (refId: string, body: Record<string, any>) =>
+    req<any>(`/api/candidates/me/references/${encodeURIComponent(refId)}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteReference: (refId: string) =>
+    req<any>(`/api/candidates/me/references/${encodeURIComponent(refId)}`, { method: "DELETE" }),
+  reorderEducation: (ordered_ids: string[]) =>
+    req<any>("/api/candidates/me/education/reorder", { method: "PUT", body: JSON.stringify({ ordered_ids }) }),
+  reorderEmployment: (ordered_ids: string[]) =>
+    req<any>("/api/candidates/me/employment/reorder", { method: "PUT", body: JSON.stringify({ ordered_ids }) }),
+  setPrimaryDocument: (docId: string) =>
+    req<any>(`/api/candidates/me/documents/${encodeURIComponent(docId)}/primary`, { method: "PUT" }),
+  uploadVideoDocument: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<any>("/api/candidates/me/documents/upload-video", { method: "POST", body: fd });
+  },
+  updateWorkPrefsExt: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/work-preferences-ext", { method: "PUT", body: JSON.stringify(body) }),
+  deleteDemographics: () =>
+    req<any>("/api/candidates/me/demographics", { method: "DELETE" }),
+  getProfileCompletion: () => req<any>("/api/candidates/me/completion"),
+
   getCopilotSessions: () => req<{ sessions: any[] }>("/api/v1/copilot/sessions"),
   getDashboard: () => req<DashboardResponse>("/dashboard"),
   getBrowserHealth: () => req<BrowserHealthResponse>("/browser/health"),
