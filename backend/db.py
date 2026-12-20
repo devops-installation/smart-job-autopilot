@@ -1273,6 +1273,9 @@ def init_db() -> None:
         # SJA-003 Candidate Onboarding State (additive, idempotent, linked 1:1 to candidate_profile)
         from migrations.sja_003_onboarding import apply_sja_003_migration
         apply_sja_003_migration(conn)
+        # SJA-004A 7-Day Trial Entitlement (additive, idempotent, linked 1:1 to candidate_profile)
+        from migrations.sja_004_trial_entitlement import apply_sja_004a_migration
+        apply_sja_004a_migration(conn)
         conn.commit()
 
 

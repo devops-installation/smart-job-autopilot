@@ -1,0 +1,17 @@
+# SJA-004 Field Mapping — Existing SJA-002 / SJA-003 vs. Target 9-Section Profile
+
+> **Basis:** Verified SJA-002 & SJA-003 implementation on `dev` (`9105806`) compared against the SJA-004 specification.
+> **Observed screenshot details:** None (`0` screenshots present in `docs/ui-reference/fastapply/`).
+
+| Profile Section | Existing DB Table(s) (SJA-002 / SJA-003) | Existing API Endpoint(s) | Gap / Change Needed for SJA-004 |
+| --- | --- | --- | --- |
+| **1. Personal Info** | `candidate_profile`, `candidate_contacts`, `candidate_addresses`, `languages` | `GET/PUT /api/candidates/me`, `/contacts`, `/addresses`, `/languages` | **Additive:** `timezone`, `profile_photo_ref`, `include_photo_in_applications` (opt-in); UI-only for editing existing fields. |
+| **2. Profile Info** | `candidate_skill_evidence`, `certifications`, `employment_projects` | `/skills`, `/certifications`, `/employment/{id}/projects` | **Additive:** `headline`, `about_you` (context-only), `project_url`; UI-only for comma/paste bulk skill entry. |
+| **3. Education** | `education_records` (`qualification`, `degree`, `specialization`, `institution`, `start_date`, `end_date`, `completion_status`, `grade_type`, `grade_value`) | `GET/POST/PUT/DELETE /api/candidates/me/education` | **UI-only + minor additive:** `display_order` / `graduation_year` / month-year pickers; existing table already separates all core fields. |
+| **4. Experience** | `employment_records`, `employment_projects` | `GET/POST/PUT/DELETE /api/candidates/me/employment` | **UI-only + minor additive:** `display_order` for user-controlled reordering. |
+| **5. References** | None | None | **Additive DB + API + UI:** `candidate_references` table (`reference_type`, `name` required, `designation`, `company`, `relationship`, `email`, `phone`, `country_code`, `notes`) + `/api/candidates/me/references`. |
+| **6. Documents** | `document_references` (`doc_type`, `original_filename`, `secure_storage_ref`, `is_primary`) | `GET/POST /documents/upload`, `DELETE /documents/{doc_id}` | **Additive API + UI:** authorized preview/download endpoint, `PUT /documents/{doc_id}/primary`, video validation, cover-letter template & toggle. |
+| **7. Work Preferences** | `candidate_compensation`, `candidate_availability`, `candidate_preference_items`, `candidate_work_authorizations` | `/preferences`, `/availability`, `/compensation`, `/work-authorization` | **Additive:** `citizenships`, `security_clearance`, `willing_to_travel`, `drivers_license`, `background_check_consent`, `drug_test_consent` (never preselected). |
+| **8. Links & Social** | `candidate_contacts` (`linkedin`, `github`, `portfolio`, `other`) | `GET/POST /api/candidates/me/contacts` | **Minor additive:** `twitter_x` contact type + `link_label` + `PUT/DELETE /contacts/{contact_id}` + URL validation. |
+| **9. Demographics** | `candidate_onboarding_state.eeo_declarations_json` | `GET/PUT /api/candidates/me/onboarding` | **UI + explicit privacy gate:** expand optional EEO fields (`use_my_answers` vs `prefer_not_to_say`, never preselected, never inferred, never reduces completion %). |
+| **Trial & Extension** | `extension_sessions` (exists) | `/extension/sessions/register`, `/extension/sessions` | **Additive DB + API + UI:** `user_trials` table (`NOT_STARTED`, `ACTIVE`, `EXPIRED`, `CANCELLED`, UTC timestamps) + `POST /api/trial/start` + `GET /api/trial/status` + Extension Setup page. |

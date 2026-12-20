@@ -120,6 +120,8 @@ export const api = {
     eeo_declarations?: Record<string, any>;
   }) => req<any>("/api/candidates/me/onboarding", { method: "PUT", body: JSON.stringify(body) }),
   confirmOnboarding: () => req<any>("/api/candidates/me/onboarding/confirm", { method: "POST" }),
+  getTrialStatus: () => req<any>("/api/trial/status"),
+  activateTrial: () => req<any>("/api/trial/activate", { method: "POST" }),
   addContact: (body: { contact_type: string; contact_value: string; is_primary?: boolean; country_code?: string }) =>
     req<any>("/api/candidates/me/contacts", { method: "POST", body: JSON.stringify(body) }),
   addAddress: (body: Record<string, any>) =>

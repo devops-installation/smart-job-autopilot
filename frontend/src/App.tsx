@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, AlertTriangle, BookOpen, Briefcase, ClipboardList, LayoutDashboard, LogOut, UserCheck, Wifi, WifiOff } from "lucide-react";
+import { Activity, AlertTriangle, BookOpen, Briefcase, ClipboardList, LayoutDashboard, LogOut, Sparkles, UserCheck, Wifi, WifiOff } from "lucide-react";
 import { ApplicationDrawer } from "./components/ApplicationDrawer";
 import { ApplicationsPage } from "./pages/ApplicationsPage";
 import { AuthPage } from "./pages/AuthPage";
@@ -7,14 +7,18 @@ import { AutomationPage } from "./pages/AutomationPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DiagnosticsPage } from "./pages/DiagnosticsPage";
 import { KnowledgeBasePage } from "./pages/KnowledgeBasePage";
+import { LandingPage } from "./pages/LandingPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
 import { ProfileResumesPage } from "./pages/ProfileResumesPage";
+import { TrialActivationPage } from "./pages/TrialActivationPage";
 import { api, clearAuthSession, getAuthToken, getRefreshToken, WS_URL } from "./services/api";
 import type { DashboardResponse, NavTab } from "./types";
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [publicView, setPublicView] = useState<"landing" | "login" | "register">("landing");
   const [authUser, setAuthUser] = useState<any | null>(null);
+  const [trialInfo, setTrialInfo] = useState<any | null>(null);
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [liveStatus, setLiveStatus] = useState<Record<string, any>>({});
   const [wsConnected, setWsConnected] = useState(false);
@@ -40,11 +44,29 @@ export function App() {
     return () => clearInterval(timer);
   }, []);
 
+  async function syncUserPostAuth(user: any) {
+    setAuthUser(user);
+    try {
+      const [ob, tr] = await Promise.all([api.getOnboarding(), api.getTrialStatus()]);
+      setTrialInfo(tr);
+      if (ob?.onboarding_status !== "COMPLETED") {
+        setActiveTab("onboarding");
+      } else if (tr?.trial_status === "NOT_STARTED") {
+        setActiveTab("trial");
+      } else {
+        setActiveTab("overview");
+      }
+    } catch {
+      setActiveTab("onboarding");
+    }
+  }
+
   useEffect(() => {
     if (getAuthToken()) {
-      api.getMe().then((r) => setAuthUser(r.user)).catch(() => {
+      api.getMe().then((r) => syncUserPostAuth(r.user)).catch(() => {
         clearAuthSession();
         setAuthUser(null);
+        setTrialInfo(null);
       });
     }
   }, []);
@@ -58,6 +80,8 @@ export function App() {
     }
     clearAuthSession();
     setAuthUser(null);
+    setTrialInfo(null);
+    setPublicView("landing");
   }
 
   useEffect(() => {
@@ -98,6 +122,44 @@ export function App() {
 
   const pendingBadge = dashboard?.metrics?.pending_questions || 0;
 
+  if (!authUser) {
+    if (publicView === "landing") {
+      return (
+        <LandingPage
+          onStartTrial={() => setPublicView("register")}
+          onSignIn={() => setPublicView("login")}
+        />
+      );
+    }
+    return (
+      <div style={{ minHeight: "100vh", background: "#f8fafc", padding: "16px 24px" }}>
+        <div style={{ maxWidth: 460, margin: "0 auto 8px" }}>
+          <button
+            type="button"
+            onClick={() => setPublicView("landing")}
+            style={{ background: "transparent", border: "none", color: "#1d4ed8", cursor: "pointer", fontSize: 13, padding: 0 }}
+          >
+            ← Back to Smart Job Autopilot
+          </button>
+        </div>
+        <AuthPage
+          key={publicView}
+          initialMode={publicView === "register" ? "register" : "login"}
+          onAuthenticated={(u) => syncUserPostAuth(u)}
+        />
+      </div>
+    );
+  }
+
+  const trialLabel =
+    trialInfo?.trial_status === "ACTIVE"
+      ? `7-Day Trial: ${trialInfo.remaining_days}d ${trialInfo.remaining_hours}h left`
+      : trialInfo?.trial_status === "EXPIRED"
+        ? "Trial Expired"
+        : "Trial: Not Started";
+  const trialPillClass =
+    trialInfo?.trial_status === "ACTIVE" ? "ok" : trialInfo?.trial_status === "EXPIRED" ? "err" : "warn";
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -111,6 +173,9 @@ export function App() {
         </button>
         <button className={`nav-item ${activeTab === "onboarding" ? "active" : ""}`} onClick={() => setActiveTab("onboarding")}>
           <ClipboardList size={17} /> Onboarding
+        </button>
+        <button className={`nav-item ${activeTab === "trial" ? "active" : ""}`} onClick={() => setActiveTab("trial")}>
+          <Sparkles size={17} /> 7-Day Trial
         </button>
         <button className={`nav-item ${activeTab === "applications" ? "active" : ""}`} onClick={() => setActiveTab("applications")}>
           <Briefcase size={17} /> Applications CRM
@@ -145,15 +210,18 @@ export function App() {
             )}
           </div>
           <div className="health-pills">
-            {authUser ? (
-              <button type="button" onClick={handleLogout} className="pill" style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <LogOut size={12} /> Sign Out
-              </button>
-            ) : (
-              <button type="button" onClick={() => setActiveTab("onboarding")} className="pill ok" style={{ cursor: "pointer" }}>
-                Sign In / Register
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setActiveTab("trial")}
+              className={`pill ${trialPillClass}`}
+              style={{ cursor: "pointer" }}
+              title={trialInfo?.expires_at ? `Expires: ${new Date(trialInfo.expires_at).toLocaleString()}` : "Trial status"}
+            >
+              {trialLabel}
+            </button>
+            <button type="button" onClick={handleLogout} className="pill" style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <LogOut size={12} /> Sign Out
+            </button>
             <span className={`pill ${apiError ? "err" : "ok"}`}>
               {apiError ? "FastAPI Offline" : "FastAPI Online"}
             </span>
@@ -178,11 +246,22 @@ export function App() {
             <DashboardPage data={dashboard} onSelectApp={setSelectedAppId} onNavigate={setActiveTab} />
           )}
           {activeTab === "onboarding" && (
-            authUser ? (
-              <OnboardingPage user={authUser} />
-            ) : (
-              <AuthPage onAuthenticated={(u) => { setAuthUser(u); setActiveTab("onboarding"); }} />
-            )
+            <OnboardingPage
+              user={authUser}
+              onConfirmed={async () => {
+                try {
+                  setTrialInfo(await api.getTrialStatus());
+                } catch {}
+                setActiveTab("trial");
+              }}
+            />
+          )}
+          {activeTab === "trial" && (
+            <TrialActivationPage
+              onGoToOnboarding={() => setActiveTab("onboarding")}
+              onGoToDashboard={() => setActiveTab("overview")}
+              onTrialUpdated={(tr) => setTrialInfo(tr)}
+            />
           )}
           {activeTab === "applications" && (
             <ApplicationsPage onSelectApp={setSelectedAppId} refreshSignal={refreshSignal} onMutated={triggerRefresh} />

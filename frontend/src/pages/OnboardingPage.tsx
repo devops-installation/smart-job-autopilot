@@ -18,7 +18,7 @@ const lbl: React.CSSProperties = { display: "block", fontSize: 12, fontWeight: 6
 const btnPrimary: React.CSSProperties = { padding: "9px 16px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 7, fontWeight: 600, cursor: "pointer", fontSize: 13 };
 const btnGhost: React.CSSProperties = { padding: "9px 14px", background: "#f1f5f9", color: "#0f172a", border: "1px solid #cbd5e1", borderRadius: 7, fontWeight: 500, cursor: "pointer", fontSize: 13 };
 
-export const OnboardingPage: React.FC<{ user: any }> = ({ user }) => {
+export const OnboardingPage: React.FC<{ user: any; onConfirmed?: () => void }> = ({ user, onConfirmed }) => {
   const [step, setStep] = useState(1);
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
   const [status, setStatus] = useState("IN_PROGRESS");
@@ -486,6 +486,11 @@ export const OnboardingPage: React.FC<{ user: any }> = ({ user }) => {
             <button style={btnPrimary} onClick={handleConfirm} disabled={saving}>
               {status === "COMPLETED" ? "Re-confirm Profile" : "Confirm & Complete Onboarding"}
             </button>
+            {status === "COMPLETED" && onConfirmed && (
+              <button style={{ ...btnPrimary, marginLeft: 8, background: "#15803d" }} onClick={onConfirmed}>
+                Proceed to 7-Day Free Trial →
+              </button>
+            )}
             {confirmedAt && <span style={{ marginLeft: 10, fontSize: 12, color: "#15803d" }}>Confirmed at {confirmedAt}</span>}
           </div>
         )}
