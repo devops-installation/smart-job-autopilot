@@ -27,9 +27,16 @@ TRIAL_STATUSES: tuple[str, ...] = ("NOT_STARTED", "ACTIVE", "EXPIRED", "CANCELLE
 
 
 def get_trial_duration_days() -> int:
+    env = (os.getenv("SJA_ENV") or os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower()
+    raw = os.getenv("SJA_TRIAL_DURATION_DAYS", "").strip()
+    if env in ("production", "prod", "staging"):
+        if raw and raw != "7":
+            raise RuntimeError("SJA_TRIAL_DURATION_DAYS must be 7 (or unset) in production/staging environments")
+        return 7
+    if not raw:
+        return 7
     try:
-        val = int(os.getenv("SJA_TRIAL_DURATION_DAYS", "7"))
-        return max(1, val)
+        return max(1, int(raw))
     except ValueError:
         return 7
 

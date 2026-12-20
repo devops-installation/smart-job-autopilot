@@ -358,7 +358,7 @@ def get_current_user(authorization: str | None = Header(default=None)) -> dict[s
     payload = decode_access_token(token)
     with closing(sqlite3.connect(db.DB_PATH)) as conn:
         conn.row_factory = sqlite3.Row
-        user_row = conn.execute("SELECT user_id, email, username, role, is_active, account_status FROM users WHERE user_id = ?", (payload["sub"],)).fetchone()
+        user_row = conn.execute("SELECT user_id, email, username, full_name, role, is_active, account_status FROM users WHERE user_id = ?", (payload["sub"],)).fetchone()
     if user_row and not _is_account_active(user_row):
         raise HTTPException(status_code=403, detail="Account is disabled or suspended")
     if not user_row:
@@ -367,6 +367,7 @@ def get_current_user(authorization: str | None = Header(default=None)) -> dict[s
         "user_id": payload["sub"],
         "email": payload.get("email", ""),
         "username": payload.get("username", ""),
+        "full_name": user_row["full_name"] or "",
         "role": payload.get("role", "user"),
     }
 

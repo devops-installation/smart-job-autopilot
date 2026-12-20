@@ -5,12 +5,14 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 import shutil
 import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -20,6 +22,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import db
+from candidate.trial_service import get_trial_duration_days
 from migrations.sja_004_trial_entitlement import apply_sja_004a_migration
 from routers import auth as auth_router
 from routers import candidates as candidates_router
@@ -178,6 +181,31 @@ class TestSJA004ATrialLifecycle(unittest.TestCase):
                     self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM [{tbl}]").fetchone()[0], cnt)
             self.assertIsNotNone(conn.execute("SELECT 1 FROM schema_migrations WHERE version = 'sja_004a_v1'").fetchone())
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_production_staging_trial_duration_guard_and_auth_me_full_name(self) -> None:
+        # Production/staging enforce 7 days and fail closed on overrides
+        for env_name in ("production", "prod", "staging"):
+            with patch.dict(os.environ, {"SJA_ENV": env_name, "SJA_TRIAL_DURATION_DAYS": ""}, clear=False):
+                self.assertEqual(get_trial_duration_days(), 7)
+            with patch.dict(os.environ, {"SJA_ENV": env_name, "SJA_TRIAL_DURATION_DAYS": "7"}, clear=False):
+                self.assertEqual(get_trial_duration_days(), 7)
+            for bad in ("14", "1", "0", "abc"):
+                with patch.dict(os.environ, {"SJA_ENV": env_name, "SJA_TRIAL_DURATION_DAYS": bad}, clear=False):
+                    with self.assertRaises(RuntimeError):
+                        get_trial_duration_days()
+
+        # Development allows configurable positive override and falls back cleanly on invalid
+        with patch.dict(os.environ, {"SJA_ENV": "development", "SJA_TRIAL_DURATION_DAYS": "3"}, clear=False):
+            self.assertEqual(get_trial_duration_days(), 3)
+        with patch.dict(os.environ, {"SJA_ENV": "development", "SJA_TRIAL_DURATION_DAYS": "not-int"}, clear=False):
+            self.assertEqual(get_trial_duration_days(), 7)
+
+        # /auth/me returns persisted full_name (and preserves username fallback)
+        s = self._register_and_login("me.name@example.com", "me_name_u", "Aditi Verma")
+        me = self.client.get("/auth/me", headers={"Authorization": f"Bearer {s['access_token']}"})
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.json()["user"]["full_name"], "Aditi Verma")
+        self.assertEqual(me.json()["user"]["username"], "me_name_u")
 
 
 if __name__ == "__main__":
