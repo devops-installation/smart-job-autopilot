@@ -16,8 +16,22 @@ import { TrialActivationPage } from "./pages/TrialActivationPage";
 import { api, clearAuthSession, getAuthToken, getRefreshToken, WS_URL } from "./services/api";
 import type { DashboardResponse, NavTab } from "./types";
 
+const VALID_TABS: NavTab[] = ["overview", "my-profile", "onboarding", "trial", "extension", "applications", "knowledge", "automation", "diagnostics", "profile"];
+
+function parseTabFromHash(): NavTab | null {
+  const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0] as NavTab;
+  return VALID_TABS.includes(raw) ? raw : null;
+}
+
 export function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("sja_theme") === "dark";
+    } catch {
+      return false;
+    }
+  });
+  const [activeTab, setActiveTab] = useState<NavTab>(() => parseTabFromHash() || "overview");
   const [publicView, setPublicView] = useState<"landing" | "login" | "register">("landing");
   const [authUser, setAuthUser] = useState<any | null>(null);
   const [trialInfo, setTrialInfo] = useState<any | null>(null);
@@ -41,25 +55,58 @@ export function App() {
   }
 
   useEffect(() => {
+    document.documentElement.setAttribute("data-theme", darkMode ? "dark" : "light");
+    try {
+      localStorage.setItem("sja_theme", darkMode ? "dark" : "light");
+    } catch {}
+  }, [darkMode]);
+
+  useEffect(() => {
     refreshAll();
     const timer = setInterval(refreshAll, 5000);
     return () => clearInterval(timer);
   }, []);
 
+  function navigateTo(tab: NavTab) {
+    setActiveTab(tab);
+    const targetHash = `#${tab}`;
+    if (window.location.hash !== targetHash) {
+      window.history.pushState({ tab }, "", targetHash);
+    }
+  }
+
+  useEffect(() => {
+    const onPopOrHash = () => {
+      const parsed = parseTabFromHash();
+      if (parsed) {
+        setActiveTab(parsed);
+      }
+    };
+    window.addEventListener("popstate", onPopOrHash);
+    window.addEventListener("hashchange", onPopOrHash);
+    return () => {
+      window.removeEventListener("popstate", onPopOrHash);
+      window.removeEventListener("hashchange", onPopOrHash);
+    };
+  }, []);
+
   async function syncUserPostAuth(user: any) {
     setAuthUser(user);
+    const hashTab = parseTabFromHash();
     try {
       const [ob, tr] = await Promise.all([api.getOnboarding(), api.getTrialStatus()]);
       setTrialInfo(tr);
-      if (ob?.onboarding_status === "NOT_STARTED" && tr?.trial_status === "NOT_STARTED") {
-        setActiveTab("onboarding");
+      if (hashTab) {
+        setActiveTab(hashTab);
+      } else if (ob?.onboarding_status === "NOT_STARTED" && tr?.trial_status === "NOT_STARTED") {
+        navigateTo("onboarding");
       } else if (tr?.trial_status === "NOT_STARTED" && ob?.onboarding_status === "COMPLETED") {
-        setActiveTab("trial");
+        navigateTo("trial");
       } else {
-        setActiveTab("overview");
+        navigateTo("overview");
       }
     } catch {
-      setActiveTab("onboarding");
+      if (!hashTab) navigateTo("onboarding");
     }
   }
 
@@ -84,6 +131,7 @@ export function App() {
     setAuthUser(null);
     setTrialInfo(null);
     setPublicView("landing");
+    window.history.replaceState(null, "", "#landing");
   }
 
   useEffect(() => {
@@ -170,35 +218,35 @@ export function App() {
           <div className="brand-sub">AI Career Command Center</div>
         </div>
 
-        <button className={`nav-item ${activeTab === "overview" ? "active" : ""}`} onClick={() => setActiveTab("overview")}>
+        <button className={`nav-item ${activeTab === "overview" ? "active" : ""}`} onClick={() => navigateTo("overview")}>
           <LayoutDashboard size={17} /> Dashboard
         </button>
-        <button className={`nav-item ${activeTab === "my-profile" ? "active" : ""}`} onClick={() => setActiveTab("my-profile")}>
+        <button className={`nav-item ${activeTab === "my-profile" ? "active" : ""}`} onClick={() => navigateTo("my-profile")}>
           <UserCheck size={17} /> My Profile
         </button>
-        <button className={`nav-item ${activeTab === "onboarding" ? "active" : ""}`} onClick={() => setActiveTab("onboarding")}>
+        <button className={`nav-item ${activeTab === "onboarding" ? "active" : ""}`} onClick={() => navigateTo("onboarding")}>
           <ClipboardList size={17} /> Onboarding
         </button>
-        <button className={`nav-item ${activeTab === "trial" ? "active" : ""}`} onClick={() => setActiveTab("trial")}>
+        <button className={`nav-item ${activeTab === "trial" ? "active" : ""}`} onClick={() => navigateTo("trial")}>
           <Sparkles size={17} /> 7-Day Trial
         </button>
-        <button className={`nav-item ${activeTab === "extension" ? "active" : ""}`} onClick={() => setActiveTab("extension")}>
+        <button className={`nav-item ${activeTab === "extension" ? "active" : ""}`} onClick={() => navigateTo("extension")}>
           <Chrome size={17} /> Chrome Extension
         </button>
-        <button className={`nav-item ${activeTab === "applications" ? "active" : ""}`} onClick={() => setActiveTab("applications")}>
+        <button className={`nav-item ${activeTab === "applications" ? "active" : ""}`} onClick={() => navigateTo("applications")}>
           <Briefcase size={17} /> Applications CRM
         </button>
-        <button className={`nav-item ${activeTab === "knowledge" ? "active" : ""}`} onClick={() => setActiveTab("knowledge")}>
+        <button className={`nav-item ${activeTab === "knowledge" ? "active" : ""}`} onClick={() => navigateTo("knowledge")}>
           <BookOpen size={17} /> Knowledge Base
           {pendingBadge > 0 && <span className="nav-badge">{pendingBadge}</span>}
         </button>
-        <button className={`nav-item ${activeTab === "automation" ? "active" : ""}`} onClick={() => setActiveTab("automation")}>
+        <button className={`nav-item ${activeTab === "automation" ? "active" : ""}`} onClick={() => navigateTo("automation")}>
           <Activity size={17} /> Live Automation
         </button>
-        <button className={`nav-item ${activeTab === "diagnostics" ? "active" : ""}`} onClick={() => setActiveTab("diagnostics")}>
+        <button className={`nav-item ${activeTab === "diagnostics" ? "active" : ""}`} onClick={() => navigateTo("diagnostics")}>
           <AlertTriangle size={17} /> Diagnostics
         </button>
-        <button className={`nav-item ${activeTab === "profile" ? "active" : ""}`} onClick={() => setActiveTab("profile")}>
+        <button className={`nav-item ${activeTab === "profile" ? "active" : ""}`} onClick={() => navigateTo("profile")}>
           <UserCheck size={17} /> Profile &amp; Resumes
         </button>
 
@@ -218,6 +266,25 @@ export function App() {
             )}
           </div>
           <div className="health-pills">
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              className="owl-toggle"
+              title={darkMode ? "Switch to Light Mode" : "Switch to Night Mode"}
+              aria-label="Toggle night mode"
+              aria-pressed={darkMode}
+            >
+              <span className={`owl-icon ${darkMode ? "flipped" : ""}`} aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M5 4l3 2.5h8L19 4v8a7 7 0 0 1-14 0V4z" />
+                  <circle cx="9.5" cy="11" r="1.6" />
+                  <circle cx="14.5" cy="11" r="1.6" />
+                  <path d="M11 13.5l1 1.4 1-1.4" />
+                  <path d="M9 19l1.2 1.8M15 19l-1.2 1.8" />
+                </svg>
+              </span>
+              {darkMode ? "Night" : "Day"}
+            </button>
             <button
               type="button"
               onClick={() => setActiveTab("trial")}
