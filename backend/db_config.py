@@ -29,8 +29,14 @@ def get_database_config() -> dict[str, Any]:
 
 
 def get_security_config() -> dict[str, Any]:
+    dev_fallback = "sja-dev-secret-change-in-production-32bytes"
+    env = (os.getenv("SJA_ENV") or os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower()
+    secret = os.getenv("SJA_SECRET_KEY", "").strip()
+    if env in ("production", "prod", "staging"):
+        if not secret or len(secret) < 32 or secret == dev_fallback:
+            raise RuntimeError("SJA_SECRET_KEY must be explicitly configured (>= 32 chars, non-default) in production/staging")
     return {
-        "secret_key": os.getenv("SJA_SECRET_KEY", "sja-dev-secret-change-in-production-32bytes"),
+        "secret_key": secret or dev_fallback,
         "access_token_expire_minutes": int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30")),
         "refresh_token_expire_days": int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "14")),
         "max_failed_logins": int(os.getenv("MAX_FAILED_LOGINS", "5")),

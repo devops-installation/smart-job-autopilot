@@ -110,35 +110,129 @@ def _hash_refresh(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
-def register_user(*, email: str, username: str, password: str, full_name: str = "") -> dict[str, Any]:
+_COMMON_PASSWORDS: frozenset[str] = frozenset({
+    "password123!",
+    "password1234!",
+    "welcome12345!",
+    "qwerty123456!",
+    "admin1234567!",
+    "letmein12345!",
+    "changeme1234!",
+    "test12345678!",
+    "smartjob1234!",
+})
+
+
+def validate_registration_password(password: str, confirm_password: str | None = None) -> list[str]:
+    errors: list[str] = []
+    pw = password or ""
+    if len(pw) < 12:
+        errors.append("Password must be at least 12 characters long.")
+    if not any(ch.isupper() for ch in pw):
+        errors.append("Password must include at least one uppercase letter.")
+    if not any(ch.islower() for ch in pw):
+        errors.append("Password must include at least one lowercase letter.")
+    if not any(ch.isdigit() for ch in pw):
+        errors.append("Password must include at least one number.")
+    if not any(not ch.isalnum() for ch in pw):
+        errors.append("Password must include at least one special character.")
+    if pw.lower() in _COMMON_PASSWORDS:
+        errors.append("This password is too common; choose a stronger password.")
+    if confirm_password is not None and pw != confirm_password:
+        errors.append("Password and confirmation do not match.")
+    return errors
+
+
+def register_user(
+    *,
+    email: str,
+    username: str,
+    password: str,
+    full_name: str = "",
+    mobile_number: str = "",
+    confirm_password: str | None = None,
+    enforce_strong_policy: bool = False,
+) -> dict[str, Any]:
+    field_errors: dict[str, str] = {}
     email_clean = (email or "").strip().lower()
     user_clean = (username or "").strip().lower()
-    if not email_clean or "@" not in email_clean:
-        raise HTTPException(status_code=400, detail="Valid email is required")
+    full_clean = (full_name or "").strip()
+    mobile_clean = (mobile_number or "").strip()
+
+    if not email_clean or "@" not in email_clean or "." not in email_clean.split("@")[-1]:
+        field_errors["email"] = "Valid email is required."
     if not user_clean or len(user_clean) < 3:
-        raise HTTPException(status_code=400, detail="Username must be at least 3 characters")
-    if not password or len(password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+        field_errors["username"] = "Username must be at least 3 characters."
+
+    if enforce_strong_policy:
+        pw_errors = validate_registration_password(password, confirm_password)
+        if pw_errors:
+            field_errors["password"] = " ".join(pw_errors)
+            if confirm_password is not None and password != confirm_password:
+                field_errors["confirm_password"] = "Password and confirmation do not match."
+    else:
+        if not password or len(password) < 8:
+            field_errors["password"] = "Password must be at least 8 characters."
+        if confirm_password is not None and password != confirm_password:
+            field_errors["confirm_password"] = "Password and confirmation do not match."
+
+    if field_errors:
+        msg = " ".join(field_errors.values())
+        raise HTTPException(status_code=400, detail={"message": msg, "field_errors": field_errors})
 
     now = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
     user_id = f"usr_{uuid.uuid4().hex[:12]}"
     pw_hash = hash_password(password)
-    with closing(sqlite3.connect(db.DB_PATH)) as conn:
-        existing = conn.execute(
-            "SELECT 1 FROM users WHERE email = ? OR username = ?",
-            (email_clean, user_clean),
-        ).fetchone()
-        if existing:
-            raise HTTPException(status_code=409, detail="Email or username already registered")
-        conn.execute(
-            """
-            INSERT INTO users (user_id, email, username, password_hash, full_name, role, is_active, failed_login_attempts, locked_until, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, 'user', 1, 0, '', ?, ?)
-            """,
-            (user_id, email_clean, user_clean, pw_hash, full_name.strip(), now, now),
-        )
-        conn.commit()
-    return {"user_id": user_id, "email": email_clean, "username": user_clean, "full_name": full_name.strip(), "role": "user"}
+    try:
+        with closing(sqlite3.connect(db.DB_PATH)) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            existing_email = conn.execute("SELECT 1 FROM users WHERE email = ?", (email_clean,)).fetchone()
+            if existing_email:
+                raise HTTPException(status_code=409, detail={"message": "Email already registered.", "field_errors": {"email": "Email already registered."}})
+            existing_user = conn.execute("SELECT 1 FROM users WHERE username = ?", (user_clean,)).fetchone()
+            if existing_user:
+                raise HTTPException(status_code=409, detail={"message": "Username already registered.", "field_errors": {"username": "Username already registered."}})
+            conn.execute(
+                """
+                INSERT INTO users (
+                    user_id, email, username, password_hash, full_name,
+                    mobile_number, account_status, role, is_active,
+                    failed_login_attempts, locked_until, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', 'user', 1, 0, '', ?, ?)
+                """,
+                (user_id, email_clean, user_clean, pw_hash, full_clean, mobile_clean, now, now),
+            )
+            conn.commit()
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail={"message": "Email or username already registered.", "field_errors": {"email": "Duplicate account detected."}})
+
+    # Provision the 1:1 unified candidate_profile automatically (never creates duplicate profiles)
+    try:
+        from candidate.services import CandidateIdentityService, CandidateProfileService
+
+        identity = CandidateIdentityService()
+        profile = identity.get_or_create_profile(user_id, defaults={"full_name": full_clean, "display_name": full_clean})
+        if email_clean or mobile_clean:
+            svc = CandidateProfileService(identity=identity)
+            if email_clean:
+                svc.add_contact(user_id, contact_type="email", contact_value=email_clean, is_primary=True, source_type="onboarding")
+            if mobile_clean:
+                try:
+                    svc.add_contact(user_id, contact_type="phone", contact_value=mobile_clean, is_primary=True, source_type="onboarding")
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    return {
+        "user_id": user_id,
+        "email": email_clean,
+        "username": user_clean,
+        "full_name": full_clean,
+        "mobile_number": mobile_clean,
+        "role": "user",
+    }
 
 
 def _issue_session_tokens(user: dict[str, Any], device_name: str = "web") -> dict[str, Any]:

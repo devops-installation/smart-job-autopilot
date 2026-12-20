@@ -1,4 +1,4 @@
-export type NavTab = "overview" | "applications" | "knowledge" | "automation" | "diagnostics" | "profile";
+export type NavTab = "overview" | "onboarding" | "applications" | "knowledge" | "automation" | "diagnostics" | "profile";
 
 export type PipelineStage =
   | "APPLIED"
