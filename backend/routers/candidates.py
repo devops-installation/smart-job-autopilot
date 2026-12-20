@@ -257,14 +257,44 @@ def get_work_auth(country: str, user=Depends(get_current_user)):
     return _handle(lambda: _profile_svc.get_work_authorization_for_country(user["user_id"], country))
 
 
+@router.get("/passports")
+def list_passports(user=Depends(get_current_user)):
+    return _handle(lambda: {"items": _profile_svc.list_passports(user["user_id"])})
+
+
 @router.post("/passports")
 def add_passport(req: PassportRequest, user=Depends(get_current_user)):
     return _handle(lambda: _profile_svc.upsert_passport(user["user_id"], **req.model_dump()))
 
 
+@router.get("/passports/{passport_id}")
+def get_passport(passport_id: str, user=Depends(get_current_user)):
+    return _handle(lambda: _profile_svc.get_passport(user["user_id"], passport_id))
+
+
+@router.delete("/passports/{passport_id}")
+def delete_passport(passport_id: str, user=Depends(get_current_user)):
+    return _handle(lambda: {"deleted": _profile_svc.delete_passport(user["user_id"], passport_id)})
+
+
+@router.get("/visas")
+def list_visas(user=Depends(get_current_user)):
+    return _handle(lambda: {"items": _profile_svc.list_visas(user["user_id"])})
+
+
 @router.post("/visas")
 def add_visa(req: VisaRequest, user=Depends(get_current_user)):
     return _handle(lambda: _profile_svc.add_visa(user["user_id"], **req.model_dump()))
+
+
+@router.get("/visas/{visa_id}")
+def get_visa(visa_id: str, user=Depends(get_current_user)):
+    return _handle(lambda: _profile_svc.get_visa(user["user_id"], visa_id))
+
+
+@router.delete("/visas/{visa_id}")
+def delete_visa(visa_id: str, user=Depends(get_current_user)):
+    return _handle(lambda: {"deleted": _profile_svc.delete_visa(user["user_id"], visa_id)})
 
 
 @router.get("/education")
@@ -280,6 +310,11 @@ def add_education(req: EducationRequest, user=Depends(get_current_user)):
 @router.get("/education/{record_id}")
 def get_education(record_id: str, user=Depends(get_current_user)):
     return _handle(lambda: _edu_svc.get_education(user["user_id"], record_id))
+
+
+@router.put("/education/{record_id}")
+def update_education(record_id: str, req: EducationRequest, user=Depends(get_current_user)):
+    return _handle(lambda: _edu_svc.update_education(user["user_id"], record_id, req.model_dump(exclude_unset=True)))
 
 
 @router.delete("/education/{record_id}")
@@ -302,9 +337,19 @@ def add_employment(req: EmploymentRequest, user=Depends(get_current_user)):
     return _handle(lambda: _emp_svc.add_employment(user["user_id"], **req.model_dump()))
 
 
+@router.put("/employment/{record_id}")
+def update_employment(record_id: str, req: EmploymentRequest, user=Depends(get_current_user)):
+    return _handle(lambda: _emp_svc.update_employment(user["user_id"], record_id, req.model_dump(exclude_unset=True)))
+
+
 @router.delete("/employment/{record_id}")
 def delete_employment(record_id: str, user=Depends(get_current_user)):
     return _handle(lambda: {"deleted": _emp_svc.delete_employment(user["user_id"], record_id)})
+
+
+@router.post("/employment/{record_id}/sync-facts")
+def sync_employment_facts(record_id: str, user=Depends(get_current_user)):
+    return _handle(lambda: {"items": _fact_svc.sync_employment_facts(user["user_id"], record_id)})
 
 
 @router.get("/employment/{record_id}/projects")

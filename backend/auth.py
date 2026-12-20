@@ -21,6 +21,28 @@ from db_config import get_security_config
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
+# Documented target registration password policy for SJA-003 UI/onboarding activation:
+# Enforce during SJA-003 (kept separate from current dev baseline so existing auth tests remain intact).
+PASSWORD_POLICY_SJA003: dict[str, Any] = {
+    "min_length": 12,
+    "require_uppercase": True,
+    "require_lowercase": True,
+    "require_digit": True,
+    "require_special": True,
+    "require_confirmation_match": True,
+    "reject_common_passwords": True,
+}
+
+
+def _is_account_active(user: dict[str, Any] | sqlite3.Row | None) -> bool:
+    if not user:
+        return False
+    d = dict(user)
+    if int(d.get("is_active") if d.get("is_active") is not None else 1) != 1:
+        return False
+    status = str(d.get("account_status") or "ACTIVE").strip().upper()
+    return status == "ACTIVE"
+
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
@@ -180,6 +202,8 @@ def authenticate_user(*, identifier: str, password: str, device_name: str = "web
             )
             conn.commit()
             raise HTTPException(status_code=401, detail="Invalid credentials")
+        if not _is_account_active(user):
+            raise HTTPException(status_code=403, detail="Account is disabled or suspended")
         conn.execute(
             "UPDATE users SET failed_login_attempts = 0, locked_until = '' WHERE user_id = ?",
             (user["user_id"],),
@@ -203,6 +227,8 @@ def refresh_session(refresh_token: str, device_name: str = "web") -> dict[str, A
         conn.commit()
         if not user_row:
             raise HTTPException(status_code=401, detail="User not found")
+        if not _is_account_active(user_row):
+            raise HTTPException(status_code=403, detail="Account is disabled or suspended")
         user = dict(user_row)
     return _issue_session_tokens(user, device_name=device_name)
 
@@ -236,6 +262,13 @@ def get_current_user(authorization: str | None = Header(default=None)) -> dict[s
         raise HTTPException(status_code=401, detail="Authentication required")
     token = authorization.split(" ", 1)[1].strip()
     payload = decode_access_token(token)
+    with closing(sqlite3.connect(db.DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        user_row = conn.execute("SELECT user_id, email, username, role, is_active, account_status FROM users WHERE user_id = ?", (payload["sub"],)).fetchone()
+    if user_row and not _is_account_active(user_row):
+        raise HTTPException(status_code=403, detail="Account is disabled or suspended")
+    if not user_row:
+        raise HTTPException(status_code=401, detail="User account no longer exists")
     return {
         "user_id": payload["sub"],
         "email": payload.get("email", ""),

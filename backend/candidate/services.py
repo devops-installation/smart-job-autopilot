@@ -134,6 +134,72 @@ def _log_verification(
     return hid
 
 
+def _invalidate_representations(conn: sqlite3.Connection, *, candidate_id: str, fact_id: str, reason_source: str) -> int:
+    cur = conn.execute(
+        """
+        UPDATE fact_representations
+        SET verified = 0, source = ?, updated_at = ?
+        WHERE candidate_id = ? AND fact_id = ?
+        """,
+        (reason_source, now_iso(), candidate_id, fact_id),
+    )
+    return cur.rowcount
+
+
+def _invalidate_facts_for_source(
+    conn: sqlite3.Connection,
+    *,
+    candidate_id: str,
+    user_id: str,
+    source_entity_type: str,
+    source_entity_id: str,
+    reason: str,
+) -> list[str]:
+    """Invalidate canonical facts tied to a deleted/deactivated source record.
+
+    Preserves ``fact_id``, provenance, and ``verification_history`` for auditability while
+    marking ``fact_value=''``, ``verified=0``, ``verification_status='MISSING'``, and marking
+    all derived representations ``verified=0`` so no silently usable orphan facts remain.
+    """
+    rows = conn.execute(
+        """
+        SELECT fact_id, verification_status, fact_value
+        FROM candidate_facts
+        WHERE candidate_id = ? AND source_entity_type = ? AND source_entity_id = ?
+        """,
+        (candidate_id, source_entity_type, source_entity_id),
+    ).fetchall()
+    invalidated: list[str] = []
+    now = now_iso()
+    for row in rows:
+        fid = str(row["fact_id"])
+        prev = str(row["verification_status"] or "UNVERIFIED")
+        conn.execute(
+            """
+            UPDATE candidate_facts
+            SET fact_value = '', verified = 0, verification_status = 'MISSING',
+                conflict_status = '', conflict_note = ?, updated_at = ?
+            WHERE fact_id = ? AND candidate_id = ?
+            """,
+            (reason, now, fid, candidate_id),
+        )
+        _invalidate_representations(conn, candidate_id=candidate_id, fact_id=fid, reason_source="stale_source_deleted")
+        _log_verification(
+            conn,
+            candidate_id=candidate_id,
+            fact_id=fid,
+            entity_type="candidate_fact",
+            entity_id=fid,
+            previous_status=prev,
+            new_status="MISSING",
+            verification_method="source_deleted",
+            reason=reason,
+            changed_by=user_id,
+        )
+        invalidated.append(fid)
+    return invalidated
+
+
 class CandidateIdentityService:
     """Resolves authenticated user_id <-> immutable unified candidate_id (1:1)."""
 
@@ -553,6 +619,43 @@ class CandidateProfileService:
             )
             return dict(conn.execute("SELECT * FROM candidate_visas WHERE visa_id = ?", (vid,)).fetchone())
 
+    def list_passports(self, user_id: str) -> list[dict[str, Any]]:
+        cid = self.identity.require_candidate_id(user_id)
+        return self.repo.fetch_all(
+            "SELECT passport_id, candidate_id, has_passport, holder_name, passport_number_masked, issuing_country, issue_date, expiry_date, verification_status, provenance_id, created_at, updated_at FROM candidate_passports WHERE candidate_id = ?",
+            (cid,),
+        )
+
+    def get_passport(self, user_id: str, passport_id: str) -> dict[str, Any]:
+        cid = self.identity.require_candidate_id(user_id)
+        with self.repo.transaction() as conn:
+            row = self.identity.assert_record_ownership(conn, "candidate_passports", "passport_id", passport_id, cid)
+            row.pop("passport_number_encrypted", None)
+            return row
+
+    def delete_passport(self, user_id: str, passport_id: str) -> bool:
+        cid = self.identity.require_candidate_id(user_id)
+        with self.repo.transaction() as conn:
+            self.identity.assert_record_ownership(conn, "candidate_passports", "passport_id", passport_id, cid)
+            conn.execute("DELETE FROM candidate_passports WHERE passport_id = ? AND candidate_id = ?", (passport_id, cid))
+            return True
+
+    def list_visas(self, user_id: str) -> list[dict[str, Any]]:
+        cid = self.identity.require_candidate_id(user_id)
+        return self.repo.fetch_all("SELECT * FROM candidate_visas WHERE candidate_id = ?", (cid,))
+
+    def get_visa(self, user_id: str, visa_id: str) -> dict[str, Any]:
+        cid = self.identity.require_candidate_id(user_id)
+        with self.repo.transaction() as conn:
+            return self.identity.assert_record_ownership(conn, "candidate_visas", "visa_id", visa_id, cid)
+
+    def delete_visa(self, user_id: str, visa_id: str) -> bool:
+        cid = self.identity.require_candidate_id(user_id)
+        with self.repo.transaction() as conn:
+            self.identity.assert_record_ownership(conn, "candidate_visas", "visa_id", visa_id, cid)
+            conn.execute("DELETE FROM candidate_visas WHERE visa_id = ? AND candidate_id = ?", (visa_id, cid))
+            return True
+
     def upsert_work_authorization(
         self,
         user_id: str,
@@ -703,10 +806,71 @@ class CandidateEducationService:
         with self.repo.transaction() as conn:
             return self.identity.assert_record_ownership(conn, "education_records", "record_id", record_id, cid)
 
+    def update_education(self, user_id: str, record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Update an education record and refresh any synced canonical facts (invalidating stale representations)."""
+        uid = _require_user_id(user_id)
+        cid = self.identity.require_candidate_id(uid)
+        with self.repo.transaction() as conn:
+            existing = self.identity.assert_record_ownership(conn, "education_records", "record_id", record_id, cid)
+            qual = normalize_text(payload["qualification"]) if "qualification" in payload and payload["qualification"] is not None else (existing.get("qualification") or "")
+            deg = normalize_text(payload["degree"]) if "degree" in payload and payload["degree"] is not None else (existing.get("degree") or "")
+            spec = normalize_text(payload["specialization"]) if "specialization" in payload and payload["specialization"] is not None else (existing.get("specialization") or "")
+            inst = normalize_text(payload["institution"]) if "institution" in payload and payload["institution"] is not None else (existing.get("university") or "")
+            if not deg and not qual:
+                raise CandidateValidationError("At least qualification or degree is required")
+            if not inst:
+                raise CandidateValidationError("institution is required")
+            start_raw = payload.get("start_date", existing.get("start_date") or "")
+            end_raw = payload.get("end_date", existing.get("end_date") or "")
+            s_res, e_res, err = validate_date_range(start_raw, end_raw)
+            if err:
+                raise CandidateValidationError(err)
+            gt = payload.get("grade_type", existing.get("grade_type") or "")
+            gv = payload.get("grade_value", existing.get("grade_value") or "")
+            g_res = validate_grade(gt, gv)
+            if not g_res.valid:
+                raise CandidateValidationError(g_res.error)
+            country_raw = payload.get("country", existing.get("country") or "")
+            c_norm = normalize_country(country_raw).normalized_value if str(country_raw).strip() else ""
+            comp = normalize_text(payload["completion_status"]) if "completion_status" in payload and payload["completion_status"] is not None else (existing.get("completion_status") or "")
+            prov_id = _record_provenance(conn, candidate_id=cid, source_type="candidate_input", source_reference=record_id, extraction_method="record_update")
+            conn.execute(
+                """
+                UPDATE education_records
+                SET course = ?, branch = ?, university = ?, college = ?, degree_level = ?, gpa = ?,
+                    qualification = ?, degree = ?, specialization = ?, country = ?, start_date = ?, end_date = ?,
+                    completion_status = ?, grade_type = ?, grade_value = ?, provenance_id = ?, updated_at = ?
+                WHERE record_id = ? AND candidate_id = ?
+                """,
+                (
+                    deg, spec, inst, inst, qual, g_res.original_value,
+                    qual, deg, spec, c_norm or "", s_res.normalized_value or "", e_res.normalized_value or "",
+                    comp, g_res.metadata.get("grade_type", ""), g_res.normalized_value or "",
+                    prov_id, now_iso(), record_id, cid,
+                ),
+            )
+            has_synced = conn.execute(
+                "SELECT 1 FROM candidate_facts WHERE candidate_id = ? AND source_entity_type = 'education' AND source_entity_id = ?",
+                (cid, record_id),
+            ).fetchone() is not None
+            updated = dict(conn.execute("SELECT * FROM education_records WHERE record_id = ?", (record_id,)).fetchone())
+        if has_synced:
+            CandidateFactService(self.repo, self.identity).sync_education_facts(uid, record_id)
+        return updated
+
     def delete_education(self, user_id: str, record_id: str) -> bool:
-        cid = self.identity.require_candidate_id(user_id)
+        uid = _require_user_id(user_id)
+        cid = self.identity.require_candidate_id(uid)
         with self.repo.transaction() as conn:
             self.identity.assert_record_ownership(conn, "education_records", "record_id", record_id, cid)
+            _invalidate_facts_for_source(
+                conn,
+                candidate_id=cid,
+                user_id=uid,
+                source_entity_type="education",
+                source_entity_id=record_id,
+                reason=f"Source education record {record_id} deleted",
+            )
             conn.execute("DELETE FROM education_records WHERE record_id = ? AND candidate_id = ?", (record_id, cid))
             return True
 
@@ -847,11 +1011,63 @@ class CandidateEmploymentService:
                 r["technologies"] = []
         return rows
 
+    def update_employment(self, user_id: str, record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Update an employment record and refresh any synced canonical facts (invalidating stale representations)."""
+        uid = _require_user_id(user_id)
+        cid = self.identity.require_candidate_id(uid)
+        with self.repo.transaction() as conn:
+            existing = self.identity.assert_record_ownership(conn, "employment_records", "record_id", record_id, cid)
+            emp_name = normalize_text(payload["employer_name"]) if "employer_name" in payload and payload["employer_name"] is not None else (existing.get("company") or "")
+            title = normalize_text(payload["job_title"]) if "job_title" in payload and payload["job_title"] is not None else (existing.get("job_title") or "")
+            if not emp_name or not title:
+                raise CandidateValidationError("employer_name and job_title are required")
+            is_curr = bool(payload["is_current"]) if "is_current" in payload and payload["is_current"] is not None else bool(existing.get("currently_working"))
+            start_raw = payload.get("start_date", existing.get("start_date") or "")
+            end_raw = "" if is_curr else payload.get("end_date", existing.get("end_date") or "")
+            s_res, e_res, err = validate_date_range(start_raw, end_raw, is_current=is_curr)
+            if err:
+                raise CandidateValidationError(err)
+            emp_type = normalize_text(payload["employment_type"]) if "employment_type" in payload and payload["employment_type"] is not None else (existing.get("employment_type") or "")
+            loc = normalize_text(payload["location"]) if "location" in payload and payload["location"] is not None else (existing.get("location") or "")
+            desc = normalize_text(payload["description"]) if "description" in payload and payload["description"] is not None else (existing.get("role_description") or "")
+            prov_id = _record_provenance(conn, candidate_id=cid, source_type="candidate_input", source_reference=record_id, extraction_method="record_update")
+            conn.execute(
+                """
+                UPDATE employment_records
+                SET company = ?, job_title = ?, designation = ?, employment_type = ?,
+                    currently_working = ?, start_date = ?, end_date = ?,
+                    location = ?, role_description = ?, provenance_id = ?, updated_at = ?
+                WHERE record_id = ? AND candidate_id = ?
+                """,
+                (
+                    emp_name, title, title, emp_type,
+                    1 if is_curr else 0, s_res.normalized_value or "", "" if is_curr else (e_res.normalized_value or ""),
+                    loc, desc, prov_id, now_iso(), record_id, cid,
+                ),
+            )
+            has_synced = conn.execute(
+                "SELECT 1 FROM candidate_facts WHERE candidate_id = ? AND source_entity_type = 'employment' AND source_entity_id = ?",
+                (cid, record_id),
+            ).fetchone() is not None
+            updated = dict(conn.execute("SELECT * FROM employment_records WHERE record_id = ?", (record_id,)).fetchone())
+        if has_synced:
+            CandidateFactService(self.repo, self.identity).sync_employment_facts(uid, record_id)
+        return updated
+
     def delete_employment(self, user_id: str, record_id: str) -> bool:
-        """Delete employment record; linked projects remain preserved with employment_id set to NULL (ON DELETE SET NULL)."""
-        cid = self.identity.require_candidate_id(user_id)
+        """Delete employment record; invalidate linked canonical facts & stale reps; keep projects (ON DELETE SET NULL)."""
+        uid = _require_user_id(user_id)
+        cid = self.identity.require_candidate_id(uid)
         with self.repo.transaction() as conn:
             self.identity.assert_record_ownership(conn, "employment_records", "record_id", record_id, cid)
+            _invalidate_facts_for_source(
+                conn,
+                candidate_id=cid,
+                user_id=uid,
+                source_entity_type="employment",
+                source_entity_id=record_id,
+                reason=f"Source employment record {record_id} deleted",
+            )
             conn.execute("DELETE FROM employment_records WHERE record_id = ? AND candidate_id = ?", (record_id, cid))
             return True
 
@@ -938,9 +1154,18 @@ class CandidateSkillsService:
         return self.repo.fetch_all("SELECT * FROM candidate_skill_evidence WHERE candidate_id = ? ORDER BY skill", (cid,))
 
     def delete_skill(self, user_id: str, evidence_id: str) -> bool:
-        cid = self.identity.require_candidate_id(user_id)
+        uid = _require_user_id(user_id)
+        cid = self.identity.require_candidate_id(uid)
         with self.repo.transaction() as conn:
             self.identity.assert_record_ownership(conn, "candidate_skill_evidence", "evidence_id", evidence_id, cid)
+            _invalidate_facts_for_source(
+                conn,
+                candidate_id=cid,
+                user_id=uid,
+                source_entity_type="skill",
+                source_entity_id=evidence_id,
+                reason=f"Source skill record {evidence_id} deleted",
+            )
             conn.execute("DELETE FROM candidate_skill_evidence WHERE evidence_id = ? AND candidate_id = ?", (evidence_id, cid))
             return True
 
@@ -989,9 +1214,18 @@ class CandidateSkillsService:
         return self.repo.fetch_all("SELECT * FROM certifications WHERE candidate_id = ? ORDER BY issue_date DESC, name", (cid,))
 
     def delete_certification(self, user_id: str, certification_id: str) -> bool:
-        cid = self.identity.require_candidate_id(user_id)
+        uid = _require_user_id(user_id)
+        cid = self.identity.require_candidate_id(uid)
         with self.repo.transaction() as conn:
             self.identity.assert_record_ownership(conn, "certifications", "certification_id", certification_id, cid)
+            _invalidate_facts_for_source(
+                conn,
+                candidate_id=cid,
+                user_id=uid,
+                source_entity_type="certification",
+                source_entity_id=certification_id,
+                reason=f"Source certification record {certification_id} deleted",
+            )
             conn.execute("DELETE FROM certifications WHERE certification_id = ? AND candidate_id = ?", (certification_id, cid))
             return True
 
@@ -1337,6 +1571,13 @@ class CandidateFactService:
                         now, existing["fact_id"], cid,
                     ),
                 )
+                if old_val != clean_val:
+                    _invalidate_representations(
+                        conn,
+                        candidate_id=cid,
+                        fact_id=existing["fact_id"],
+                        reason_source="stale_after_source_update",
+                    )
                 if old_status != vstat:
                     _log_verification(
                         conn,
@@ -1433,6 +1674,48 @@ class CandidateFactService:
                     flag_conflict=False,
                 )
             )
+        return facts
+
+    def sync_employment_facts(self, user_id: str, employment_record_id: str) -> list[dict[str, Any]]:
+        """Project an employment record into traceable canonical facts + refresh non-overlapping total experience."""
+        cid = self.identity.require_candidate_id(user_id)
+        with self.repo.transaction() as conn:
+            emp = self.identity.assert_record_ownership(conn, "employment_records", "record_id", employment_record_id, cid)
+        facts: list[dict[str, Any]] = []
+        vstat = emp.get("verification_status") or "UNVERIFIED"
+        employer = normalize_text(emp.get("company"))
+        title = normalize_text(emp.get("job_title"))
+        is_curr = bool(emp.get("currently_working"))
+        if is_curr and employer:
+            facts.append(
+                self.upsert_fact(
+                    user_id, canonical_key="current_employer", value=employer,
+                    value_type="text", category="employment",
+                    source_entity_type="employment", source_entity_id=employment_record_id,
+                    source_type="system_derived", verification_status=vstat,
+                    flag_conflict=False,
+                )
+            )
+        if is_curr and title:
+            facts.append(
+                self.upsert_fact(
+                    user_id, canonical_key="current_job_title", value=title,
+                    value_type="text", category="employment",
+                    source_entity_type="employment", source_entity_id=employment_record_id,
+                    source_type="system_derived", verification_status=vstat,
+                    flag_conflict=False,
+                )
+            )
+        emp_summary = CandidateEmploymentService(self.repo, self.identity).get_experience_summary(user_id)
+        facts.append(
+            self.upsert_fact(
+                user_id, canonical_key="total_experience_years", value=str(emp_summary["total_years"]),
+                value_type="decimal", unit="years", category="employment",
+                source_entity_type="employment", source_entity_id=employment_record_id,
+                source_type="system_derived", verification_status=vstat,
+                flag_conflict=False,
+            )
+        )
         return facts
 
     def add_alias(self, user_id: str, *, fact_id: str, alias: str) -> dict[str, Any]:

@@ -473,15 +473,62 @@ def _derive_stream_key(master_key: bytes, nonce: bytes, length: int) -> bytes:
     return bytes(out[:length])
 
 
+_DEV_FALLBACK_DATA_KEY = "sja-dev-data-key-change-in-production-32b"
+
+
+def _is_production_like_env() -> bool:
+    env = (os.getenv("SJA_ENV") or os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower()
+    return env in ("production", "prod", "staging")
+
+
 def _get_data_encryption_key() -> bytes:
+    """Resolve active data encryption key.
+
+    Fails closed in production/staging if ``SJA_DATA_KEY`` is missing, shorter than 32 chars,
+    or equals the local development fallback string.
+    Note: stdlib SHA-256 CTR + HMAC-SHA256 Encrypt-then-MAC is for LOCAL DEVELOPMENT ONLY.
+    Production deployments MUST use KMS / envelope encryption (e.g. AWS KMS or GCP KMS + AES-256-GCM).
+    """
     raw = os.getenv("SJA_DATA_KEY", "").strip()
+    if _is_production_like_env():
+        if not raw or len(raw) < 32 or raw == _DEV_FALLBACK_DATA_KEY:
+            raise RuntimeError("SJA_DATA_KEY must be explicitly configured (>= 32 chars, non-default) in production/staging")
+        return hashlib.sha256(raw.encode("utf-8")).digest()
     if not raw:
-        raw = os.getenv("SJA_SECRET_KEY", "sja-dev-data-key-change-in-production-32b")
+        raw = os.getenv("SJA_SECRET_KEY", "").strip() or _DEV_FALLBACK_DATA_KEY
     return hashlib.sha256(raw.encode("utf-8")).digest()
 
 
+def _get_decryption_keys() -> list[bytes]:
+    """Return active key followed by optional previous keys (``SJA_DATA_KEY_PREVIOUS``) for rotation."""
+    keys = [_get_data_encryption_key()]
+    prev_raw = os.getenv("SJA_DATA_KEY_PREVIOUS", "").strip()
+    if prev_raw:
+        for part in prev_raw.split(","):
+            k = part.strip()
+            if k:
+                keys.append(hashlib.sha256(k.encode("utf-8")).digest())
+    return keys
+
+
+def get_encryption_key_status() -> dict[str, Any]:
+    """Safe diagnostic metadata without exposing any key material."""
+    raw = os.getenv("SJA_DATA_KEY", "").strip()
+    prod_like = _is_production_like_env()
+    using_fallback = not raw or raw == _DEV_FALLBACK_DATA_KEY
+    prev_count = len([p for p in os.getenv("SJA_DATA_KEY_PREVIOUS", "").split(",") if p.strip()])
+    return {
+        "environment_is_production_like": prod_like,
+        "explicit_data_key_configured": bool(raw) and raw != _DEV_FALLBACK_DATA_KEY,
+        "using_dev_fallback": using_fallback and not prod_like,
+        "previous_keys_configured": prev_count,
+        "algorithm": "stdlib-ctr-hmac-sha256-dev-only",
+        "production_ready": False,
+    }
+
+
 def encrypt_sensitive(plaintext: str | None) -> str:
-    """Encrypt sensitive identity value (stdlib Encrypt-then-MAC for local dev; use KMS/Envelope encryption in prod)."""
+    """Encrypt sensitive identity value (stdlib Encrypt-then-MAC for local dev; use KMS/envelope encryption in prod)."""
     val = (plaintext or "").strip()
     if not val:
         return ""
@@ -499,10 +546,12 @@ def decrypt_sensitive(token: str | None) -> str:
     if not val or not val.startswith("enc1:"):
         return ""
     raw = base64.urlsafe_b64decode(val[5:].encode("ascii"))
+    if len(raw) < 48:
+        raise ValueError("Sensitive ciphertext is truncated")
     nonce, tag, ct = raw[:16], raw[16:48], raw[48:]
-    key = _get_data_encryption_key()
-    expected = hmac.new(key, nonce + ct, hashlib.sha256).digest()
-    if not hmac.compare_digest(tag, expected):
-        raise ValueError("Sensitive value integrity check failed")
-    stream = _derive_stream_key(key, nonce, len(ct))
-    return bytes(a ^ b for a, b in zip(ct, stream)).decode("utf-8")
+    for key in _get_decryption_keys():
+        expected = hmac.new(key, nonce + ct, hashlib.sha256).digest()
+        if hmac.compare_digest(tag, expected):
+            stream = _derive_stream_key(key, nonce, len(ct))
+            return bytes(a ^ b for a, b in zip(ct, stream)).decode("utf-8")
+    raise ValueError("Sensitive value integrity check failed")
