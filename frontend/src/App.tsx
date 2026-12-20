@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
-import { Activity, AlertTriangle, BookOpen, Briefcase, LayoutDashboard, UserCheck, Wifi, WifiOff } from "lucide-react";
+import { Activity, AlertTriangle, BookOpen, Briefcase, ClipboardList, LayoutDashboard, LogOut, UserCheck, Wifi, WifiOff } from "lucide-react";
 import { ApplicationDrawer } from "./components/ApplicationDrawer";
 import { ApplicationsPage } from "./pages/ApplicationsPage";
+import { AuthPage } from "./pages/AuthPage";
 import { AutomationPage } from "./pages/AutomationPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DiagnosticsPage } from "./pages/DiagnosticsPage";
 import { KnowledgeBasePage } from "./pages/KnowledgeBasePage";
+import { OnboardingPage } from "./pages/OnboardingPage";
 import { ProfileResumesPage } from "./pages/ProfileResumesPage";
-import { api, WS_URL } from "./services/api";
+import { api, clearAuthSession, getAuthToken, getRefreshToken, WS_URL } from "./services/api";
 import type { DashboardResponse, NavTab } from "./types";
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [authUser, setAuthUser] = useState<any | null>(null);
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [liveStatus, setLiveStatus] = useState<Record<string, any>>({});
   const [wsConnected, setWsConnected] = useState(false);
@@ -36,6 +39,26 @@ export function App() {
     const timer = setInterval(refreshAll, 5000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (getAuthToken()) {
+      api.getMe().then((r) => setAuthUser(r.user)).catch(() => {
+        clearAuthSession();
+        setAuthUser(null);
+      });
+    }
+  }, []);
+
+  async function handleLogout() {
+    const rt = getRefreshToken();
+    try {
+      if (rt) await api.logout(rt);
+    } catch {
+      // ignore logout network errors
+    }
+    clearAuthSession();
+    setAuthUser(null);
+  }
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -86,6 +109,9 @@ export function App() {
         <button className={`nav-item ${activeTab === "overview" ? "active" : ""}`} onClick={() => setActiveTab("overview")}>
           <LayoutDashboard size={17} /> Dashboard
         </button>
+        <button className={`nav-item ${activeTab === "onboarding" ? "active" : ""}`} onClick={() => setActiveTab("onboarding")}>
+          <ClipboardList size={17} /> Onboarding
+        </button>
         <button className={`nav-item ${activeTab === "applications" ? "active" : ""}`} onClick={() => setActiveTab("applications")}>
           <Briefcase size={17} /> Applications CRM
         </button>
@@ -112,9 +138,22 @@ export function App() {
       <div className="main-col">
         <header className="topbar">
           <div style={{ fontSize: 13, color: "#475569" }}>
-            Welcome back · Canonical database: <code>backend/naukri_applier.db</code>
+            {authUser ? (
+              <>Signed in as <strong>{authUser.full_name || authUser.username}</strong> ({authUser.email})</>
+            ) : (
+              <>Welcome back · Canonical database: <code>backend/naukri_applier.db</code></>
+            )}
           </div>
           <div className="health-pills">
+            {authUser ? (
+              <button type="button" onClick={handleLogout} className="pill" style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <LogOut size={12} /> Sign Out
+              </button>
+            ) : (
+              <button type="button" onClick={() => setActiveTab("onboarding")} className="pill ok" style={{ cursor: "pointer" }}>
+                Sign In / Register
+              </button>
+            )}
             <span className={`pill ${apiError ? "err" : "ok"}`}>
               {apiError ? "FastAPI Offline" : "FastAPI Online"}
             </span>
@@ -137,6 +176,13 @@ export function App() {
 
           {activeTab === "overview" && (
             <DashboardPage data={dashboard} onSelectApp={setSelectedAppId} onNavigate={setActiveTab} />
+          )}
+          {activeTab === "onboarding" && (
+            authUser ? (
+              <OnboardingPage user={authUser} />
+            ) : (
+              <AuthPage onAuthenticated={(u) => { setAuthUser(u); setActiveTab("onboarding"); }} />
+            )
           )}
           {activeTab === "applications" && (
             <ApplicationsPage onSelectApp={setSelectedAppId} refreshSignal={refreshSignal} onMutated={triggerRefresh} />

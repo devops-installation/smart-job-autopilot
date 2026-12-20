@@ -242,10 +242,7 @@ class TestSJA002ReviewVerification(unittest.TestCase):
         self.assertEqual(p_a["passport_number_masked"], "****5432")
         self.assertNotIn("passport_number_encrypted", p_a)
         v_a = self.client.post("/api/candidates/me/visas", headers=self.ha, json={"has_visa": True, "visa_country": "Germany", "visa_type": "Blue Card", "visa_status": "active"}).json()
-        # User B before profile creation -> 404 rejected (zero data leaked)
-        self.assertEqual(self.client.get(f"/api/candidates/me/passports/{p_a['passport_id']}", headers=self.hb).status_code, 404)
-        # Initialize User B profile -> cross-candidate requests return 403
-        self.assertEqual(self.client.get("/api/candidates/me", headers=self.hb).status_code, 200)
+        # Registration auto-provisions User B's 1:1 profile -> cross-candidate requests return 403 immediately
         self.assertEqual(self.client.get(f"/api/candidates/me/passports/{p_a['passport_id']}", headers=self.hb).status_code, 403)
         self.assertEqual(self.client.delete(f"/api/candidates/me/passports/{p_a['passport_id']}", headers=self.hb).status_code, 403)
         self.assertEqual(self.client.get(f"/api/candidates/me/visas/{v_a['visa_id']}", headers=self.hb).status_code, 403)

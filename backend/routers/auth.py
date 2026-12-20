@@ -22,7 +22,9 @@ class RegisterRequest(BaseModel):
     email: str
     username: str
     password: str
+    confirm_password: str | None = None
     full_name: str = ""
+    mobile_number: str = ""
 
 
 class LoginRequest(BaseModel):
@@ -48,7 +50,15 @@ class ExtensionSessionRegisterRequest(BaseModel):
 
 @router.post("/auth/register")
 def api_register(req: RegisterRequest):
-    user = register_user(email=req.email, username=req.username, password=req.password, full_name=req.full_name)
+    user = register_user(
+        email=req.email,
+        username=req.username,
+        password=req.password,
+        confirm_password=req.confirm_password,
+        full_name=req.full_name,
+        mobile_number=req.mobile_number,
+        enforce_strong_policy=True,
+    )
     return {"status": "registered", "user": user}
 
 

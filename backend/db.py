@@ -1270,6 +1270,9 @@ def init_db() -> None:
         # SJA-002 Unified Candidate Data Foundation (additive, idempotent, non-destructive)
         from migrations.sja_002_candidate_foundation import apply_sja_002_migration
         apply_sja_002_migration(conn)
+        # SJA-003 Candidate Onboarding State (additive, idempotent, linked 1:1 to candidate_profile)
+        from migrations.sja_003_onboarding import apply_sja_003_migration
+        apply_sja_003_migration(conn)
         conn.commit()
 
 

@@ -39,28 +39,146 @@ export function setAuthSession(accessToken: string, refreshToken: string) {
   }
 }
 
+export function getRefreshToken(): string {
+  try {
+    return sessionStorage.getItem("sja_refresh_token") || "";
+  } catch {
+    return "";
+  }
+}
+
+export function clearAuthSession() {
+  setAuthSession("", "");
+}
+
+export class ApiError extends Error {
+  status: number;
+  fieldErrors: Record<string, string>;
+  constructor(message: string, status: number, fieldErrors: Record<string, string> = {}) {
+    super(message);
+    this.status = status;
+    this.fieldErrors = fieldErrors;
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getAuthToken();
   const authHdr: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const isForm = init?.body instanceof FormData;
+  const baseHeaders: Record<string, string> = isForm ? {} : { "Content-Type": "application/json" };
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...authHdr, ...(init?.headers || {}) },
+    headers: { ...baseHeaders, ...authHdr, ...(init?.headers || {}) },
     ...init,
   });
   if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(txt || `HTTP ${res.status}`);
+    let msg = `HTTP ${res.status}`;
+    let fieldErrors: Record<string, string> = {};
+    try {
+      const data = await res.json();
+      if (data?.detail && typeof data.detail === "object") {
+        msg = data.detail.message || msg;
+        fieldErrors = data.detail.field_errors || {};
+      } else if (typeof data?.detail === "string") {
+        msg = data.detail;
+      }
+    } catch {
+      const txt = await res.text().catch(() => "");
+      if (txt) msg = txt;
+    }
+    throw new ApiError(msg, res.status, fieldErrors);
   }
   return res.json() as Promise<T>;
 }
 
 export const api = {
-  register: (payload: { email: string; username: string; password: string; full_name?: string }) =>
-    req<{ status: string; user: any }>("/auth/register", { method: "POST", body: JSON.stringify(payload) }),
+  register: (payload: {
+    email: string;
+    username: string;
+    password: string;
+    confirm_password?: string;
+    full_name?: string;
+    mobile_number?: string;
+  }) => req<{ status: string; user: any }>("/auth/register", { method: "POST", body: JSON.stringify(payload) }),
   login: (payload: { identifier: string; password: string; device_name?: string }) =>
     req<{ access_token: string; refresh_token: string; user: any }>("/auth/login", { method: "POST", body: JSON.stringify(payload) }),
+  refresh: (refresh_token: string) =>
+    req<{ access_token: string; refresh_token: string; user: any }>("/auth/refresh", { method: "POST", body: JSON.stringify({ refresh_token }) }),
   logout: (refresh_token: string) =>
     req<{ status: string }>("/auth/logout", { method: "POST", body: JSON.stringify({ refresh_token }) }),
   getMe: () => req<{ user: any }>("/auth/me"),
+
+  // SJA-002 / SJA-003 Unified Candidate & Onboarding APIs (/api/candidates/me)
+  getCandidateMe: () => req<any>("/api/candidates/me"),
+  updateCandidateMe: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me", { method: "PUT", body: JSON.stringify(body) }),
+  getOnboarding: () => req<any>("/api/candidates/me/onboarding"),
+  saveOnboarding: (body: {
+    current_step: number;
+    completed_steps: number[];
+    optional_steps?: number[];
+    onboarding_status?: string;
+    eeo_declarations?: Record<string, any>;
+  }) => req<any>("/api/candidates/me/onboarding", { method: "PUT", body: JSON.stringify(body) }),
+  confirmOnboarding: () => req<any>("/api/candidates/me/onboarding/confirm", { method: "POST" }),
+  addContact: (body: { contact_type: string; contact_value: string; is_primary?: boolean; country_code?: string }) =>
+    req<any>("/api/candidates/me/contacts", { method: "POST", body: JSON.stringify(body) }),
+  addAddress: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/addresses", { method: "POST", body: JSON.stringify(body) }),
+  getEducation: () => req<{ items: any[] }>("/api/candidates/me/education"),
+  addEducation: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/education", { method: "POST", body: JSON.stringify(body) }),
+  updateEducation: (id: string, body: Record<string, any>) =>
+    req<any>(`/api/candidates/me/education/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteEducation: (id: string) =>
+    req<any>(`/api/candidates/me/education/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  getEmployment: () => req<{ items: any[] }>("/api/candidates/me/employment"),
+  addEmployment: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/employment", { method: "POST", body: JSON.stringify(body) }),
+  updateEmployment: (id: string, body: Record<string, any>) =>
+    req<any>(`/api/candidates/me/employment/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteEmployment: (id: string) =>
+    req<any>(`/api/candidates/me/employment/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  addProject: (employmentId: string, body: Record<string, any>) =>
+    req<any>(`/api/candidates/me/employment/${encodeURIComponent(employmentId)}/projects`, { method: "POST", body: JSON.stringify(body) }),
+  getSkills: () => req<{ items: any[] }>("/api/candidates/me/skills"),
+  addSkill: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/skills", { method: "POST", body: JSON.stringify(body) }),
+  deleteSkill: (id: string) =>
+    req<any>(`/api/candidates/me/skills/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  getCertifications: () => req<{ items: any[] }>("/api/candidates/me/certifications"),
+  addCertification: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/certifications", { method: "POST", body: JSON.stringify(body) }),
+  deleteCertification: (id: string) =>
+    req<any>(`/api/candidates/me/certifications/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  getLanguages: () => req<{ items: any[] }>("/api/candidates/me/languages"),
+  addLanguage: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/languages", { method: "POST", body: JSON.stringify(body) }),
+  deleteLanguage: (id: string) =>
+    req<any>(`/api/candidates/me/languages/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  addPassport: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/passports", { method: "POST", body: JSON.stringify(body) }),
+  addVisa: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/visas", { method: "POST", body: JSON.stringify(body) }),
+  upsertWorkAuth: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/work-authorization", { method: "PUT", body: JSON.stringify(body) }),
+  getPreferences: () => req<any>("/api/candidates/me/preferences"),
+  savePreferenceDomain: (pref_domain: string, values: string[]) =>
+    req<any>("/api/candidates/me/preferences", { method: "PUT", body: JSON.stringify({ pref_domain, values }) }),
+  saveAvailability: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/availability", { method: "PUT", body: JSON.stringify(body) }),
+  saveCompensation: (body: Record<string, any>) =>
+    req<any>("/api/candidates/me/compensation", { method: "PUT", body: JSON.stringify(body) }),
+  getDocuments: () => req<{ items: any[] }>("/api/candidates/me/documents"),
+  deleteDocument: (docId: string) =>
+    req<any>(`/api/candidates/me/documents/${encodeURIComponent(docId)}`, { method: "DELETE" }),
+  uploadDocument: (file: File, document_type = "resume", role_track = "", replace_primary = false) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("document_type", document_type);
+    fd.append("role_track", role_track);
+    fd.append("replace_primary", String(replace_primary));
+    return req<any>("/api/candidates/me/documents/upload", { method: "POST", body: fd });
+  },
   getCopilotSessions: () => req<{ sessions: any[] }>("/api/v1/copilot/sessions"),
   getDashboard: () => req<DashboardResponse>("/dashboard"),
   getBrowserHealth: () => req<BrowserHealthResponse>("/browser/health"),

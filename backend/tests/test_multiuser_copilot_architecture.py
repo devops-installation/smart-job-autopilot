@@ -56,14 +56,14 @@ class TestMultiUserCopilotArchitecture(unittest.TestCase):
         r_a = self.client.post("/auth/register", json={
             "email": "alice.test@example.com",
             "username": "alice_test",
-            "password": "Password123!",
+            "password": "AliceStrong@2026!",
             "full_name": "Alice Test",
         })
         self.assertEqual(r_a.status_code, 200)
         r_b = self.client.post("/auth/register", json={
             "email": "bob.test@example.com",
             "username": "bob_test",
-            "password": "Password456!",
+            "password": "BobStrong@2026!",
             "full_name": "Bob Test",
         })
         self.assertEqual(r_b.status_code, 200)
@@ -72,13 +72,13 @@ class TestMultiUserCopilotArchitecture(unittest.TestCase):
         r_dup = self.client.post("/auth/register", json={
             "email": "alice.test@example.com",
             "username": "alice2",
-            "password": "Password123!",
+            "password": "AliceStrong@2026!",
         })
         self.assertEqual(r_dup.status_code, 409)
 
         # Login both users
-        l_a = self.client.post("/auth/login", json={"identifier": "alice_test", "password": "Password123!", "device_name": "chrome-1"}).json()
-        l_b = self.client.post("/auth/login", json={"identifier": "bob.test@example.com", "password": "Password456!", "device_name": "chrome-2"}).json()
+        l_a = self.client.post("/auth/login", json={"identifier": "alice_test", "password": "AliceStrong@2026!", "device_name": "chrome-1"}).json()
+        l_b = self.client.post("/auth/login", json={"identifier": "bob.test@example.com", "password": "BobStrong@2026!", "device_name": "chrome-2"}).json()
         hdr_a = {"Authorization": f"Bearer {l_a['access_token']}"}
         hdr_b = {"Authorization": f"Bearer {l_b['access_token']}"}
 
