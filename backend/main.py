@@ -52,6 +52,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 from routers import auth as auth_router
+from routers import candidates as candidates_router
 from routers import copilot as copilot_router
 
 app.include_router(dashboard.router)
@@ -59,6 +60,7 @@ app.include_router(applications.router)
 app.include_router(knowledge.router)
 app.include_router(diagnostics.router)
 app.include_router(auth_router.router)
+app.include_router(candidates_router.router)
 app.include_router(copilot_router.router)
 
 
